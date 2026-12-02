@@ -20,6 +20,8 @@ więc dostęp do danych chronią tylko uprawnienia do pliku.
 - duplikowanie transakcji: nowa transakcja z kopią produktów, opisu i portfela
 - transakcje cykliczne opłacane jednym przyciskiem, z opcjonalnymi produktami, licznikiem
   i terminem płatności, z wyróżnieniem zaległych i zbliżających się płatności
+- pożyczki udzielone i zaciągnięte, złożone z pozycji (kolejnych pożyczonych kwot i spłat),
+  w portfelach lub poza nimi, ze spłatą całości lub części jednym przyciskiem
 - prognoza salda na koniec miesiąca lub wybrany dzień, z płatności cyklicznych i operacji
   wpisanych z późniejszą datą
 - raporty za miesiąc, rok lub dowolny zakres dat z wybranych portfeli jednej waluty:
@@ -29,9 +31,12 @@ więc dostęp do danych chronią tylko uprawnienia do pliku.
 - import wyciągów bankowych z plików CSV z ochroną przed duplikatami i regułami, które
   nadają kategorię, nazwę produktu i tagi według opisu
 - historia zmian danych, automatyczna kopia bazy przy każdym uruchomieniu i przywracanie kopii z poziomu aplikacji
+- kopie bazy na Google Drive, ręcznie z menu **Plik** albo przy każdym uruchomieniu
 - motywy kolorystyczne: systemowy, jasny, ciemny, sepia i kolorowy, zapisywane w `settings.json`
   obok bazy
-- pasek menu ze wszystkimi działaniami i pięć zakładek z danymi; historia, pliki, ustawienia
+- zaznaczanie wielu wierszy z Ctrl i Shift, z liczbą i sumą zaznaczonych pozycji na pasku
+  stanu oraz usuwaniem kilku pozycji naraz
+- pasek menu ze wszystkimi działaniami i sześć zakładek z danymi; historia, pliki, ustawienia
   i informacje o programie otwierają się w osobnych oknach
 - skróty klawiszowe do większości działań, zmieniane w oknie **Edycja → Ustawienia** (Ctrl+,)
 - własny pasek tytułowy w każdym oknie, dla menedżerów okien bez dekoracji, np. Hyprland
@@ -67,6 +72,31 @@ może dodać własny do każdego okna: głównego, formularzy, komunikatów i za
 pokazuje tytuł okna i przycisk zamknięcia, a przeciągnięcie go przesuwa pływające okno.
 Domyślnie jest włączony, gdy `XDG_CURRENT_DESKTOP` wskazuje taki pulpit. Przełącznik
 w menu **Widok** i w oknie ustawień zapisuje wybór w `settings.json`.
+
+## Kopia na Google Drive
+
+Aplikacja wysyła kopię bazy na Dysk Google przez API, w tle, do folderu „Finanse – kopie”,
+i zostawia tam 30 najnowszych kopii. Ma dostęp tylko do plików, które sama utworzyła
+(zakres `drive.file`), nie widzi reszty Dysku.
+
+Google wymaga własnego klienta OAuth, więc trzeba go raz utworzyć:
+
+1. W [Google Cloud Console](https://console.cloud.google.com/) utwórz projekt i włącz
+   w nim **Google Drive API** (*APIs & Services → Library*).
+2. W *Google Auth Platform* (ekran zgody OAuth) wybierz odbiorców **External** i dodaj
+   swój adres jako użytkownika testowego. Aby token nie wygasał po 7 dniach, opublikuj
+   aplikację (*Publish app*); weryfikacja nie jest potrzebna do własnego użytku.
+3. W *Clients* utwórz klienta typu **Desktop app** i pobierz jego plik JSON.
+4. W aplikacji otwórz **Edycja → Ustawienia**, kliknij **Wczytaj z pliku…** przy Client ID,
+   a potem **Połącz z Google…** i zgódź się na dostęp w przeglądarce.
+
+Kopię wysyła **Plik → Wyślij kopię na Google Drive** albo przycisk w ustawieniach.
+Opcja „Wysyłaj kopię przy każdym uruchomieniu” robi to sama, a wynik pokazuje na pasku stanu.
+Kopię z Dysku przywraca się, pobierając plik i wybierając **Plik → Przywróć kopię bazy z pliku…**.
+
+Dane klienta i token są w pliku `gdrive.json` obok bazy, z prawami tylko dla właściciela.
+Token pozwala tylko na pliki aplikacji, ale chroń go jak samą bazę. **Rozłącz** w ustawieniach
+usuwa token z pliku; dostęp można też cofnąć na stronie konta Google.
 
 ## Wersja i historia zmian
 
@@ -152,6 +182,7 @@ Testy okien działają bez ekranu, na platformie Qt `offscreen`.
 - `budgets` – miesięczne limity wydatków kategorii w danej walucie
 - `tags`, `transaction_tags` – tagi i ich przypisanie do transakcji
 - `import_rules` – reguły importu wyciągów
+- `loans`, `loan_items` – pożyczki i ich pozycje: pożyczenia i spłaty
 - `operations`, `change_log` – dziennik zmian
 
 W portfelu z VAT wartość produktu to kwota brutto, od której zależą saldo i raporty, a netto
@@ -164,7 +195,24 @@ miesięcy lub lat. Płatność i przycisk **Pomiń termin** przesuwają termin o
 licząc od poprzedniego terminu, a nie od daty płatności. Termin miesięczny lub roczny
 wraca do pierwotnego dnia, np. 31 stycznia, 28 lutego, 31 marca. Zakładka pokazuje
 w nazwie liczbę płatności po terminie lub na dzisiaj, a na liście wyróżnia zaległe
-oraz te z terminem w ciągu 7 dni.
+oraz te z terminem w ciągu 7 dni. Przycisk **Zawieś** wyłącza transakcję z sumy, prognozy
+i liczby płatności po terminie, a jej opis i termin są wyszarzone, a termin stoi do czasu **Wznów**.
+
+Pożyczka jest udzielona (pożyczasz komuś) albo zaciągnięta (ktoś pożycza tobie), ma walutę
+i składa się z pozycji: pożyczeń i spłat, np. 100 zł, potem kolejne 50 zł i spłata 30 zł.
+Lista pozycji pokazuje, ile zostało po każdej z nich. Pozycja jest poza portfelami, z własną
+datą i kwotą, np. gotówka albo pożyczka sprzed korzystania z aplikacji, albo jest transakcją
+w portfelu i wtedy bierze datę, kwotę i rolę z niej: przy udzielonej wydatek to pożyczenie,
+a przychód spłata, przy zaciągniętej odwrotnie. Taką pozycję zmienia się w portfelu, a stan
+pożyczki zmienia się od razu. Nowa pożyczka ma pierwszą pozycję z pożyczoną kwotą, kolejne
+dodaje **Pożycz więcej…**, a **Spłać…** dodaje spłatę z wybraną kwotą: domyślnie całość,
+a suwak i przyciski 25%, 50%, 75% wybierają część. Spłata nie może być większa niż to, co
+zostało. Istniejące transakcje, np. z importu, dodaje się jako pozycje z menu transakcji
+w zakładce **Portfele** albo przyciskiem **Połącz transakcje…** w zakładce **Pożyczki**.
+Transakcja należy najwyżej do jednej pożyczki w tej samej walucie. Transakcje pożyczek
+zmieniają saldo, ale jak przelewy nie liczą się do przychodów, wydatków ani budżetów
+w raportach; tagi liczą je dalej. Usunięcie pozycji lub pożyczki zostawia transakcję
+w portfelu i przywraca ją w raportach.
 
 Raport obejmuje miesiąc, rok albo zakres dat z oboma końcami. Wykres pokazuje 12 miesięcy
 do wybranego miesiąca, miesiące wybranego roku, a dla zakresu jego miesiące albo, przy
@@ -172,7 +220,7 @@ zakresie dłuższym niż 24 miesiące, lata. Kliknięcie słupka otwiera raport 
 lub roku. Przyciski poprzedni i następny przesuwają okres o jego długość.
 
 Budżet to miesięczny limit wydatków w kategorii, ustawiany w zakładce **Kategorie i tagi**
-osobno dla każdej waluty i taki sam w każdym miesiącu. Raport porównuje go z wydatkami
+w oknie **Edytuj**, razem z nazwą kategorii, osobno dla każdej waluty i taki sam w każdym miesiącu. Raport porównuje go z wydatkami
 z portfeli wybranych w raporcie, bez przychodów i przelewów. W raporcie za rok lub zakres dat limit
 jest mnożony przez liczbę miesięcy, a niepełny miesiąc liczy się według dni. Od 80% limitu pasek jest
 bursztynowy, a po przekroczeniu czerwony. Usunięcie kategorii usuwa też jej budżet.

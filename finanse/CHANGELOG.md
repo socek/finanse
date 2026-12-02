@@ -1,5 +1,37 @@
 # Historia zmian
 
+## 0.3 (w przygotowaniu)
+
+- Pożyczki udzielone i zaciągnięte w nowej zakładce Pożyczki (Ctrl+6), złożone z pozycji:
+  kolejnych pożyczonych kwot i spłat, z tym, ile zostało po każdej z nich. Pozycja jest
+  transakcją w portfelu albo kwotą poza portfelami. **Pożycz więcej…** dodaje kolejną kwotę,
+  a **Spłać…** (Ctrl+P) spłaca całość albo wybraną część, suwakiem lub przyciskami 25%, 50%,
+  75%. Istniejące transakcje dodaje się jako pozycje z menu w zakładce Portfele lub przyciskiem
+  **Połącz transakcje…**. Transakcje pożyczek nie liczą się do przychodów, wydatków ani budżetów
+  w raportach.
+- Suma pod listą w zakładkach Cykliczne (wydatki i przychody) oraz Kategorie (budżety),
+  osobno dla każdej waluty.
+- Zawieszanie transakcji cyklicznych przyciskiem Zawieś/Wznów. Zawieszona zostaje na liście
+  z wyszarzonym opisem i terminem, ale nie liczy się do sumy, prognozy salda ani liczby płatności
+  po terminie.
+- Menu pod prawym przyciskiem myszy na wierszach w zakładkach Cykliczne oraz Kategorie i tagi.
+- Zmiana nazwy i budżet kategorii w jednym oknie **Edytuj**, zapisywane razem albo wcale.
+  Dwuklik w kolumnę budżetu otwiera je z kursorem w polu kwoty.
+- Kopiowanie kwot z Raportów: Ctrl+C lub menu pod prawym przyciskiem w tabelach i przy kwotach.
+  Do schowka trafia sama liczba, bez spacji i waluty (np. `1234,56`), a kilka komórek tabeli
+  wkleja się do arkusza w tym samym układzie.
+- Zaznaczanie wielu wierszy z Ctrl i Shift w listach operacji, produktów, transakcji cyklicznych,
+  kategorii, tagów i w tabelach raportów. Pasek stanu na dole okna pokazuje liczbę zaznaczonych
+  pozycji i ich sumę według walut; zaznaczony dzień liczy się ze wszystkimi swoimi pozycjami.
+- Usuwanie kilku zaznaczonych operacji, transakcji cyklicznych, pustych kategorii lub tagów
+  naraz, po jednym potwierdzeniu.
+- Kopie bazy na Google Drive: połączenie z kontem Google w Ustawieniach, wysyłka z menu
+  **Plik** lub przy każdym uruchomieniu, w tle, do folderu „Finanse – kopie”, w którym zostaje
+  30 najnowszych kopii. Aplikacja widzi na Dysku tylko pliki, które sama utworzyła.
+- Przejście Tabem lub Shift+Tab do pól produktu, ilości, ceny i wartości w oknie transakcji
+  zaznacza cały ich tekst, więc wpisanie nowej wartości zastępuje starą. Kliknięcie myszą
+  tylko ustawia kursor.
+
 ## 0.2 (2026-11-07)
 
 - Przywracanie kopii bazy z okna Kopie i pliki danych albo z dowolnego pliku, bez zamykania

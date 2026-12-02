@@ -2,15 +2,16 @@ import sqlite3
 from datetime import date, timedelta
 
 import pytest
-from PySide6.QtCore import QDate, QEvent, Qt
+from PySide6.QtCore import QDate, QEvent, QPoint, Qt
 from PySide6.QtGui import QFocusEvent, QHelpEvent, QKeyEvent, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QToolTip
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QToolTip
 from helpers import priced
 from test_csv_import import BANK_CSV
 
 from finanse import __version__
-from finanse.categories import create_category
+from finanse.budgets import set_budgets
+from finanse.categories import create_category, list_categories
 from finanse.gui import common
 from finanse.gui.categories_tab import CategoriesTab
 from finanse.gui.dialogs import (
@@ -23,10 +24,20 @@ from finanse.gui.dialogs import (
 from finanse.gui.import_dialog import ImportDialog
 from finanse.gui.main_window import MainWindow
 from finanse.gui.products_tab import ProductsTab
-from finanse.gui.recurring_tab import AMOUNT, DUE, PAY, PERIOD, REMAINING, RecurringTab
-from finanse.gui.reports_tab import ReportsTab
+from finanse.gui.recurring_tab import (
+    AMOUNT,
+    DESCRIPTION,
+    DUE,
+    PAY,
+    PERIOD,
+    REMAINING,
+    RecurringTab,
+)
+from finanse.gui.day_list import KEY_ROLE
+from finanse.gui.reports_tab import AMOUNT_ROLE, ReportsTab, _copy_amount
 from finanse.gui.wallets_tab import WalletsTab
-from finanse.recurring import create_recurring, get_recurring
+from finanse.recurring import create_recurring, get_recurring, list_recurring, set_suspended
+from finanse.tags import list_tags, set_transaction_tags
 from finanse.transactions import create_transaction, get_transaction
 from finanse.transfers import create_transfer
 from finanse.wallets import create_wallet, get_wallet, list_wallets
@@ -87,6 +98,40 @@ def test_transaction_dialog_totals_rows_and_save(db, errors):
     saved = get_transaction(db, dialog.transaction_id)
     assert saved["rows"][0]["quantity"] == "2"
     assert saved["rows"][0]["category"] is not None
+
+
+def test_transaction_dialog_tab_selects_whole_field_text(db, errors):
+    dialog = TransactionDialog(db, get_wallet(db, create_wallet(db, "A")))
+    dialog.show()
+    assert QTest.qWaitForWindowActive(dialog)
+    table = dialog.table
+    for column, text in ((dialog.NAME, "Chleb"), (dialog.QUANTITY, "2"), (dialog.PRICE, "3,50")):
+        table.cellWidget(0, column).setText(text)
+    table.cellWidget(0, dialog.CATEGORY).setFocus()
+
+    def press(key, modifier=Qt.KeyboardModifier.NoModifier):
+        assert QApplication.focusWidget() is not None
+        QTest.keyClick(QApplication.focusWidget(), key, modifier)
+        QApplication.processEvents()
+        return QApplication.focusWidget()
+
+    for column in (dialog.QUANTITY, dialog.PRICE, dialog.VALUE):
+        field = press(Qt.Key.Key_Tab)
+        assert field is table.cellWidget(0, column)
+        assert field.selectedText() == field.text() != ""
+    press(Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    press(Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    field = press(Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    assert field is table.cellWidget(0, dialog.CATEGORY)
+    field = press(Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    assert field is table.cellWidget(0, dialog.NAME)
+    assert field.selectedText() == "Chleb"
+
+    # Kliknięcie myszą tylko ustawia kursor.
+    price = table.cellWidget(0, dialog.PRICE)
+    QTest.mouseClick(price, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert price.hasFocus() and price.selectedText() == ""
 
 
 def test_transaction_dialog_edits_existing(db, errors):
@@ -311,6 +356,7 @@ def test_wallet_context_menu_replaces_buttons(db, errors, monkeypatch):
     menu = tab._wallet_menu()
     assert [action.text() for action in menu.actions()] == [
         "Nowa transakcja",
+        "Nowa pożyczka",
         "Import CSV",
         "Edytuj portfel",
         "Usuń portfel",
@@ -327,7 +373,7 @@ def test_wallet_context_menu_replaces_buttons(db, errors, monkeypatch):
     monkeypatch.setattr(TransactionDialog, "exec", exec_recording)
     menu.actions()[0].trigger()
     assert created == [wallet]
-    menu.actions()[3].trigger()
+    menu.actions()[4].trigger()
     assert list_wallets(db) == []
 
 
@@ -967,8 +1013,10 @@ def test_transaction_can_be_deleted_from_menu_and_key(db, errors, monkeypatch):
     day.setExpanded(True)
     tab.tree.setCurrentItem(day.child(0))
     menu = tab._entry_menu()
-    assert [action.text() for action in menu.actions()] == ["Edytuj", "Duplikuj", "Usuń"]
-    menu.actions()[2].trigger()
+    assert [action.text() for action in menu.actions()] == [
+        "Edytuj", "Duplikuj", "Połącz z pożyczką…", "Usuń",
+    ]  # fmt: skip
+    menu.actions()[3].trigger()
     assert questions == ["Usunąć transakcję „Zakupy”?"]
     assert get_wallet(db, wallet)["balance_cents"] < 10000
     assert db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 2
@@ -1071,6 +1119,41 @@ def test_categories_tab(db, errors):
     assert tab.table.rowCount() == 9
 
 
+def test_categories_tab_shows_budget_sum_per_currency(db, errors):
+    assert CategoriesTab(db).summary.isHidden()
+    create_wallet(db, "A")
+    create_wallet(db, "B", currency="EUR")
+    dom = db.execute("SELECT id FROM categories WHERE name = 'Dom'").fetchone()[0]
+    other = create_category(db, "Psy")
+    set_budgets(db, dom, {"PLN": "1000", "EUR": "50"})
+    set_budgets(db, other, {"PLN": "200,50", "EUR": ""})
+    tab = CategoriesTab(db)
+    assert not tab.summary.isHidden()
+    assert tab.summary.text() == (
+        "Suma budżetów: 50,00\xa0EUR, 1\xa0200,50\xa0PLN"
+    )
+
+
+def test_recurring_tab_sums_kinds_and_skips_unpriced_and_finished(db, errors):
+    wallet = create_wallet(db, "A")
+    euro = create_wallet(db, "B", currency="EUR")
+    assert RecurringTab(db).summary.isHidden()
+    create_recurring(db, wallet, "expense", "Bez kwoty")
+    create_recurring(db, wallet, "expense", "Koniec", remaining="0", rows=priced("K", "99"))
+    assert RecurringTab(db).summary.isHidden()
+    create_recurring(db, wallet, "expense", "Czynsz", rows=priced("Czynsz", "1000"))
+    create_recurring(db, wallet, "expense", "Prąd", rows=priced("Prąd", "200,50"))
+    create_recurring(db, euro, "expense", "Hosting", rows=priced("Hosting", "5"))
+    tab = RecurringTab(db)
+    assert tab.summary.text() == "Suma wydatków: −5,00\xa0EUR, −1\xa0200,50\xa0PLN"
+    create_recurring(db, wallet, "income", "Pensja", rows=priced("Pensja", "3000"))
+    tab.refresh()
+    assert tab.summary.text() == (
+        "Suma wydatków: −5,00\xa0EUR, −1\xa0200,50\xa0PLN"
+        "   |   Suma przychodów: +3\xa0000,00\xa0PLN"
+    )
+
+
 def test_reports_tab_shows_month_and_navigates(db, errors):
     wallet = create_wallet(db, "A")
     add(db, wallet, on="2026-10-05", price="123")
@@ -1098,6 +1181,34 @@ def test_reports_tab_shows_month_and_navigates(db, errors):
     assert tab.trend_table.rowCount() == 12
     assert tab.chart._month_at(10) is None
     assert tab.chart._month_at(tab.chart.width() - 1) == 11
+
+
+def test_reports_tab_copies_amounts_without_spaces(db, errors):
+    wallet = create_wallet(db, "A")
+    add(db, wallet, on="2026-10-05", price="1234567,89")
+    tab = ReportsTab(db)
+    tab.resize(1000, 800)
+    tab.show()
+    tab.show_month("2026-10")
+    assert "\xa0" in tab.expense_label.text()
+    assert tab.expense_label.copy_actions() == [("Kopiuj (1234567,89)", 123456789)]
+    _copy_amount(tab.expense_label.copy_actions()[0][1])
+    assert QApplication.clipboard().text() == "1234567,89"
+    assert tab.net_label.copy_actions()[0][1] == -123456789
+
+    tab.table_button.setChecked(True)
+    table = tab.trend_table
+    row = next(r for r in range(table.rowCount()) if table.item(r, 2).text().startswith("1"))
+    table.setCurrentCell(row, 2)
+    QTest.keyClick(table, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert QApplication.clipboard().text() == "1234567,89"
+
+    table.clearSelection()
+    for column in range(3):
+        table.item(row, column).setSelected(True)
+    table.copy_selection()
+    assert QApplication.clipboard().text() == f"{table.item(row, 0).text()}\t0,00\t1234567,89"
+    tab.close()
 
 
 def _check(tab, name, checked):
@@ -1269,7 +1380,7 @@ def test_products_tab_without_wallets(db, errors):
 
 def test_main_window_refreshes_tab_on_switch(db, errors):
     window = MainWindow(db)
-    assert window.tabs.count() == 5
+    assert window.tabs.count() == 6
     create_wallet(db, "Nowy")
     window.tabs.setCurrentWidget(window.reports)
     assert window.reports.report is not None
@@ -1800,7 +1911,7 @@ def test_categories_tab_deletes_only_empty(db, errors):
 
     row = select("Używana")
     assert (tab.table.item(row, 1).text(), tab.table.item(row, 2).text()) == ("1", "0")
-    assert not tab.delete_button.isEnabled() and tab.rename_button.isEnabled()
+    assert not tab.delete_button.isEnabled() and tab.edit_button.isEnabled()
     assert "pustą" in tab.delete_button.toolTip()
     assert "(produkty: 1)" in tab.delete_button.toolTip()
     tab.delete()  # np. klawiszem Delete
@@ -2081,6 +2192,26 @@ def test_enter_picks_best_match_then_second_enter_adds_product(db, errors):
     QTest.keyClick(line, Qt.Key.Key_Return)
     assert dialog.table.rowCount() == 2
     assert dialog.result() != QDialog.DialogCode.Accepted
+    dialog.close()
+
+
+def test_enter_on_focused_combo_picks_category_not_product(db, errors):
+    # W aplikacji fokus ma samo pole wyboru, a nie jego pole tekstowe.
+    dialog, combo = _category_dialog(db)
+    assert QApplication.focusWidget() is combo
+    QTest.keyClicks(combo, "wynag")
+    QTest.keyClick(combo, Qt.Key.Key_Return)
+    assert combo.currentText() == "Wynagrodzenie"
+    assert dialog.table.rowCount() == 1
+    assert not combo.results.isVisible()
+
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    assert combo.results.isVisible() and len(combo.match_names()) == combo.count()
+    QTest.keyClick(combo, Qt.Key.Key_Escape)
+    assert not combo.results.isVisible()
+
+    QTest.keyClick(combo, Qt.Key.Key_Return)
+    assert dialog.table.rowCount() == 2
     dialog.close()
 
 
@@ -2588,3 +2719,300 @@ def test_year_bar_opens_year_report(db, errors):
     tab.chart.monthClicked.emit("2024")
     assert (tab.report["period"], tab.month_title.text()) == ("year", "rok 2024")
     assert tab.trend_table.horizontalHeaderItem(0).text() == "Miesiąc"
+
+
+def test_suspending_greys_due_date_and_leaves_the_sum(db, errors):
+    wallet = create_wallet(db, "A")
+    due = _days_from_today(-2)
+    create_recurring(db, wallet, "expense", "Czynsz", rows=priced("Czynsz", "10"),
+                     schedule={"unit": "month", "count": 1, "next_due_on": due})
+    create_recurring(db, wallet, "expense", "Bez terminu", rows=priced("Woda", "5"))
+    tab = RecurringTab(db)
+    counts = []
+    tab.due_count_changed.connect(counts.append)
+    assert not tab.suspend_button.isEnabled()
+
+    tab.table.setCurrentCell(0, 0)
+    assert tab.suspend_button.text() == "Zawieś" and tab.skip_button.isEnabled()
+    tab.suspend_button.click()
+    assert counts == [0]
+    row = next(r for r in range(2) if tab.table.item(r, 0).text() == "Czynsz")
+    cell = tab.table.item(row, DUE)
+    assert cell.text() == f"{due} (zawieszona)"
+    assert cell.foreground().color() == common.muted_text()
+    assert cell.background().color() != common.overdue_background()
+    assert tab.table.item(row, DESCRIPTION).foreground().color() == common.muted_text()
+    assert tab.summary.text() == "Suma wydatków: −5,00\xa0PLN"
+    assert tab.suspend_button.text() == "Wznów" and not tab.skip_button.isEnabled()
+
+    tab.suspend_button.click()
+    row = next(r for r in range(2) if tab.table.item(r, 0).text() == "Czynsz")
+    assert tab.table.item(row, DUE).text() == f"{due} (po terminie 2 dni)"
+    assert tab.table.item(row, DESCRIPTION).foreground().color() != common.muted_text()
+    assert tab.summary.text() == "Suma wydatków: −15,00\xa0PLN"
+    assert counts == [0, 1]
+
+
+def test_suspended_without_due_date_says_so(db, errors):
+    wallet = create_wallet(db, "A")
+    recurring = create_recurring(db, wallet, "expense", "Bez terminu")
+    set_suspended(db, recurring, True)
+    tab = RecurringTab(db)
+    assert tab.table.item(0, DUE).text() == "(zawieszona)"
+
+
+def _record_menus(monkeypatch, module):
+    """Zamiast blokującego menu zbiera jego pozycje; PySide wymaga do tego podklasy."""
+    shown = []
+
+    class RecordingMenu(QMenu):
+        def exec(self, *_args):
+            shown[:] = [action.text() for action in self.actions()]
+
+    monkeypatch.setattr(f"finanse.gui.{module}.QMenu", RecordingMenu)
+    return shown
+
+
+def _right_click(table, column=0):
+    """Klika prawym przyciskiem w pierwszy wiersz."""
+    table.customContextMenuRequested.emit(table.visualRect(table.model().index(0, column)).center())
+
+
+def _choose(tab, text):
+    next(a for a in tab._row_menu().actions() if a.text() == text).trigger()
+
+
+def test_recurring_row_menu_follows_the_state(db, errors, monkeypatch):
+    wallet = create_wallet(db, "A")
+    due = _days_from_today(10)
+    create_recurring(db, wallet, "expense", "Czynsz", rows=priced("Czynsz", "10"),
+                     schedule={"unit": "month", "count": 1, "next_due_on": due})
+    tab = RecurringTab(db)
+    shown = _record_menus(monkeypatch, "recurring_tab")
+
+    # Kolumna z przyciskiem Zapłać nie ma elementu tabeli, a menu też ma tam działać.
+    _right_click(tab.table, PAY)
+    assert shown == ["Zapłać", "Pomiń termin", "Zawieś", "Edytuj", "Usuń"]
+    assert tab.selected_id() is not None
+
+    _choose(tab, "Zawieś")
+    _right_click(tab.table)
+    assert shown == ["Zapłać", "Wznów", "Edytuj", "Usuń"]
+    _choose(tab, "Wznów")
+    assert not list_recurring(db)[0]["suspended"]
+    _choose(tab, "Usuń")
+    assert list_recurring(db) == []
+
+
+def test_finished_recurring_menu_has_no_payment(db, errors, monkeypatch):
+    wallet = create_wallet(db, "A")
+    create_recurring(db, wallet, "expense", "Koniec", remaining="0", rows=priced("K", "9"))
+    tab = RecurringTab(db)
+    shown = _record_menus(monkeypatch, "recurring_tab")
+    _right_click(tab.table)
+    assert shown == ["Zawieś", "Edytuj", "Usuń"]
+
+
+def test_row_menu_needs_a_row(db, errors, monkeypatch):
+    wallet = create_wallet(db, "A")
+    create_recurring(db, wallet, "expense", "Czynsz", rows=priced("Czynsz", "10"))
+    tab = RecurringTab(db)
+    shown = _record_menus(monkeypatch, "recurring_tab")
+    tab.table.customContextMenuRequested.emit(QPoint(1, 5000))
+    assert shown == []
+    _right_click(tab.table)
+    assert shown  # ta sama atrapa łapie menu, gdy wiersz istnieje
+
+
+def test_category_row_menu_offers_delete_only_when_empty(db, errors, monkeypatch):
+    create_category(db, "Pusta")
+    wallet = create_wallet(db, "A")
+    home = create_category(db, "Mieszkanie")
+    create_recurring(db, wallet, "expense", "Czynsz", rows=priced("Czynsz", "10", home))
+    tab = CategoriesTab(db)
+    row_of = {tab.table.item(r, 0).text(): r for r in range(tab.table.rowCount())}
+
+    tab.table.setCurrentCell(row_of["Mieszkanie"], 0)
+    assert [a.text() for a in tab._row_menu().actions()] == ["Edytuj"]
+    tab.table.setCurrentCell(row_of["Pusta"], 0)
+    assert [a.text() for a in tab._row_menu().actions()] == ["Edytuj", "Usuń"]
+    _choose(tab, "Usuń")
+    assert "Pusta" not in [tab.table.item(r, 0).text() for r in range(tab.table.rowCount())]
+
+
+def test_tag_row_menu(db, errors, monkeypatch):
+    wallet = create_wallet(db, "A")
+    set_transaction_tags(db, add(db, wallet), ["Wakacje"])
+    tab = CategoriesTab(db)
+    panel = tab.tags
+    shown = _record_menus(monkeypatch, "tags_panel")
+    _right_click(panel.table)
+    assert shown == ["Zmień nazwę", "Usuń"]
+    _choose(panel, "Usuń")
+    assert list_tags(db) == []
+
+
+def _select(view, items):
+    """Zaznacza kilka wierszy naraz, jak Ctrl z kliknięciem."""
+    view.clearSelection()
+    for item in items:
+        item.setSelected(True)
+
+
+def _entries(tab):
+    return [
+        tab.tree.topLevelItem(d).child(i)
+        for d in range(tab.tree.topLevelItemCount())
+        for i in range(tab.tree.topLevelItem(d).childCount())
+    ]
+
+
+def test_selected_operations_are_summed_in_the_status_bar(db, errors):
+    wallet = create_wallet(db, "A")
+    other = create_wallet(db, "B", "EUR")
+    add(db, wallet, price="10", on="2026-11-05")
+    add(db, wallet, price="2,50", on="2026-11-04")
+    salary = [{"name": "Pensja", "quantity": "1", "price": "100", "category": None}]
+    create_transaction(db, wallet, "income", "2026-11-03", "Pensja", salary)
+    create_transfer(db, wallet, other, "2026-11-02", "", "8", "2")
+    window = MainWindow(db)
+    tab = window.wallets
+    _check(tab, "B\n2,00\xa0EUR", False)
+    entries = _entries(tab)
+    assert window.selection_label.text() == ""
+
+    _select(tab.tree, entries[:2])
+    assert window.selection_label.text() == "Zaznaczone: 2 · Suma: −12,50\xa0PLN"
+    assert tab.delete_entry_button.text() == "Usuń zaznaczone (2)"
+
+    # Przelew do niewybranego portfela liczy się jak wydatek.
+    _select(tab.tree, entries)
+    assert window.selection_label.text() == "Zaznaczone: 4 · Suma: +79,50\xa0PLN"
+
+    # Przelew między wybranymi portfelami w różnych walutach zmienia obie sumy.
+    _check(tab, "B\n2,00\xa0EUR", True)
+    _select(tab.tree, _entries(tab)[2:])
+    assert window.selection_label.text() == "Zaznaczone: 2 · Suma: +2,00\xa0EUR, +92,00\xa0PLN"
+
+    # Zaznaczony dzień liczy się ze wszystkimi pozycjami, ale nie daje się usunąć.
+    _select(tab.tree, [tab.tree.topLevelItem(0), tab.tree.topLevelItem(1)])
+    assert window.selection_label.text() == "Zaznaczone: 2 · Suma: −12,50\xa0PLN"
+    assert tab.selected_entries() == []
+
+    _select(tab.tree, _entries(tab)[:1])
+    assert window.selection_label.text() == ""
+    window.close()
+
+
+def test_delete_removes_every_selected_operation(db, errors):
+    wallet = create_wallet(db, "A")
+    other = create_wallet(db, "B")
+    add(db, wallet, on="2026-11-05")
+    add(db, wallet, on="2026-11-04")
+    keep = add(db, wallet, on="2026-11-03")
+    create_transfer(db, wallet, other, "2026-11-02", "", "1")
+    tab = WalletsTab(db)
+    entries = _entries(tab)
+    _select(tab.tree, [entries[0], entries[1], entries[3]])
+    tab.delete_entry()
+    assert [entry.data(0, KEY_ROLE) for entry in _entries(tab)] == [("transaction", keep)]
+
+
+def test_right_click_keeps_the_selection(db, errors, monkeypatch):
+    wallet = create_wallet(db, "A")
+    add(db, wallet, on="2026-11-05")
+    add(db, wallet, on="2026-11-04")
+    tab = WalletsTab(db)
+    tab.resize(900, 600)
+    tab.show()
+    shown = _record_menus(monkeypatch, "wallets_tab")
+    entries = _entries(tab)
+    _select(tab.tree, entries)
+    tab._show_entry_menu(tab.tree.visualItemRect(entries[1]).center())
+    assert shown == ["Edytuj", "Duplikuj", "Połącz z pożyczką…", "Usuń zaznaczone (2)"]
+    assert len(tab.selected_entries()) == 2
+    assert tab.selected_entry() == entries[1].data(0, KEY_ROLE)
+    tab.close()
+
+
+def test_selected_products_are_summed(db, errors):
+    wallet = create_wallet(db, "A")
+    create_transaction(db, wallet, "expense", "2026-11-05", "Zakupy", [
+        {"name": "Chleb", "quantity": "2", "price": "3", "category": None},
+        {"name": "Mleko", "quantity": "1", "price": "4,20", "category": None},
+    ])  # fmt: skip
+    tab = ProductsTab(db)
+    _select(tab.tree, _entries(tab))
+    assert tab.selection_summary() == "Zaznaczone: 2 · Suma: −10,20\xa0PLN"
+
+
+def test_selected_recurring_are_summed_and_deleted_together(db, errors):
+    wallet = create_wallet(db, "A")
+    create_recurring(db, wallet, "expense", "Czynsz", rows=priced("Czynsz", "1000"))
+    create_recurring(db, wallet, "income", "Najem", rows=priced("Najem", "300"))
+    create_recurring(db, wallet, "expense", "Prąd")
+    tab = RecurringTab(db)
+    rows = [tab.table.item(row, DESCRIPTION) for row in range(3)]
+    _select(tab.table, rows)
+    assert tab.selection_summary() == "Zaznaczone: 3 · Suma: −700,00\xa0PLN"
+    assert tab.delete_button.text() == "Usuń zaznaczone (3)"
+
+    _select(tab.table, [item for item in rows if item.text() != "Najem"])
+    tab.delete()
+    assert [item["description"] for item in list_recurring(db)] == ["Najem"]
+
+
+def test_selected_categories_sum_budgets_and_delete_only_empty(db, errors):
+    wallet = create_wallet(db, "A")
+    home = create_category(db, "Lokal")
+    food = create_category(db, "Przekąski")
+    create_category(db, "Pusta")
+    set_budgets(db, home, {"PLN": "1000", "EUR": "50"})
+    set_budgets(db, food, {"PLN": "200,50"})
+    create_recurring(db, wallet, "expense", "Czynsz", rows=priced("Czynsz", "10", home))
+    window = MainWindow(db)
+    window.tabs.setCurrentWidget(window.categories)
+    tab = window.categories
+    row_of = {tab.table.item(r, 0).text(): r for r in range(tab.table.rowCount())}
+    _select(tab.table, [tab.table.item(row_of[n], 0) for n in ("Lokal", "Przekąski")])
+    assert window.selection_label.text() == (
+        "Zaznaczone: 2 · Suma budżetów: +50,00\xa0EUR, +1\xa0200,50\xa0PLN"
+    )
+    assert not tab.delete_button.isEnabled()
+    tab.delete()
+    assert "Niepuste: Lokal." in errors[-1]
+
+    _select(tab.table, [tab.table.item(row_of[n], 0) for n in ("Przekąski", "Pusta")])
+    assert tab.delete_button.isEnabled()
+    tab.delete()
+    names = {c["name"] for c in list_categories(db)}
+    assert "Lokal" in names and not names & {"Przekąski", "Pusta"}
+    window.close()
+
+
+def test_selected_tags_are_deleted_together(db, errors):
+    wallet = create_wallet(db, "A")
+    set_transaction_tags(db, add(db, wallet), ["Wakacje", "Praca", "Dom"])
+    tab = CategoriesTab(db).tags
+    row_of = {tab.table.item(r, 0).text(): r for r in range(tab.table.rowCount())}
+    _select(tab.table, [tab.table.item(row_of[n], 0) for n in ("Wakacje", "Dom")])
+    assert tab.delete_button.text() == "Usuń zaznaczone (2)"
+    tab.delete()
+    assert [tag["name"] for tag in list_tags(db)] == ["Praca"]
+
+
+def test_selected_report_amounts_are_summed_in_one_table(db, errors):
+    wallet = create_wallet(db, "A")
+    add(db, wallet, on="2026-10-05", price="10")
+    add(db, wallet, on="2026-09-05", price="2,50")
+    tab = ReportsTab(db)
+    tab.show_month("2026-10")
+    tab.table_button.setChecked(True)
+    table = tab.trend_table
+    rows = [r for r in range(table.rowCount()) if table.item(r, 2).data(AMOUNT_ROLE)]
+    _select(table, [table.item(r, column) for r in rows for column in (0, 2)])
+    assert tab.selection_summary() == "Zaznaczone: 2 · Suma: 12,50\xa0PLN"
+
+    tab.wallets_table.item(0, 1).setSelected(True)
+    assert not table.selectedItems()
+    assert tab.selection_summary() == ""

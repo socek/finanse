@@ -1,10 +1,11 @@
-"""Okno główne: pasek menu, pięć zakładek z danymi i rzadziej używane strony w oknach."""
+"""Okno główne: pasek menu, sześć zakładek z danymi i rzadziej używane strony w oknach."""
 
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHeaderView,
+    QLabel,
     QMainWindow,
     QTableWidget,
     QTableWidgetItem,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from .. import gdrive
 from ..recurring import count_due
 from ..settings import load_settings
 from ..storage import database_path
@@ -21,6 +23,7 @@ from .categories_tab import CategoriesTab
 from .files_tab import FilesTab
 from .history_tab import HistoryTab
 from .import_rules_dialog import RulesDialog
+from .loans_tab import LoansTab
 from .products_tab import ProductsTab
 from .recurring_tab import PAY, RecurringTab
 from .reports_tab import ReportsTab
@@ -92,6 +95,7 @@ class MainWindow(QMainWindow):
         self.recurring = RecurringTab(db)
         self.reports = ReportsTab(db)
         self.categories = CategoriesTab(db)
+        self.loans = LoansTab(db)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.wallets, "Portfele")
@@ -99,6 +103,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.recurring, "Cykliczne")
         self.tabs.addTab(self.reports, "Raporty")
         self.tabs.addTab(self.categories, "Kategorie i tagi")
+        self.tabs.addTab(self.loans, "Pożyczki")
         # Każda zakładka czyta z bazy przy wejściu, więc widzi zmiany z pozostałych.
         self.tabs.currentChanged.connect(lambda _: self.tabs.currentWidget().refresh())
         # Liczba zaległych płatności w nazwie zakładki; data mogła się zmienić od startu.
@@ -106,6 +111,14 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(lambda _: self.show_due_count(count_due(db)))
         self.show_due_count(count_due(db))
         self.setCentralWidget(self.tabs)
+
+        # Liczba i suma zaznaczonych pozycji widocznej zakładki.
+        self.selection_label = QLabel()
+        self.statusBar().addPermanentWidget(self.selection_label)
+        for index in range(self.tabs.count()):
+            self.tabs.widget(index).selection_changed.connect(self.show_selection_summary)
+        self.tabs.currentChanged.connect(lambda _: self.show_selection_summary())
+        self.show_selection_summary()
 
         # Rzadziej używane strony mają własne okna, otwierane z menu.
         self.history = HistoryTab(db)
@@ -116,12 +129,21 @@ class MainWindow(QMainWindow):
         self.files_dialog = PageDialog(self.files, "Kopie i pliki danych", (760, 520), self)
         self.settings_dialog = PageDialog(self.settings, "Ustawienia", (720, 680), self)
         self.about_dialog = PageDialog(self.about, "O programie", (720, 640), self)
+        self.settings.drive_upload.finished.connect(
+            lambda name: self.statusBar().showMessage(f"Wysłano kopię {name} na Google Drive.", 10000)
+        )
+        self.settings.drive_upload.failed.connect(
+            lambda message: self.statusBar().showMessage(
+                f"Nie udało się wysłać kopii na Google Drive: {message}", 30000
+            )
+        )
 
         self.commands = {
             "new_transaction": self.new_transaction,
             "new_transfer": lambda: self._after(self.wallets.create_transfer),
             "new_wallet": lambda: self._after(self.wallets.create_wallet),
             "new_recurring": lambda: self._after(self.recurring.create),
+            "new_loan": self.new_loan,
             "import_csv": lambda: self._wallet_action(self.wallets.import_csv),
             "edit_wallet": lambda: self._wallet_action(self.wallets.edit_wallet),
             "delete_wallet": lambda: self._wallet_action(self.wallets.delete_wallet),
@@ -166,6 +188,7 @@ class MainWindow(QMainWindow):
         self._item(file_menu, "Nowa transakcja…", act["new_transaction"], "new_transaction")
         self._item(file_menu, "Nowy przelew…", act["new_transfer"], "new_transfer")
         self._item(file_menu, "Nowa transakcja cykliczna…", act["new_recurring"], "new_recurring")
+        self._item(file_menu, "Nowa pożyczka…", act["new_loan"], "new_loan")
         self._item(file_menu, "Nowy portfel…", act["new_wallet"], "new_wallet")
         file_menu.addSeparator()
         self._item(file_menu, "Import CSV do portfela…", act["import_csv"], "import_csv",
@@ -174,6 +197,8 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         self._item(file_menu, "Kopie i pliki danych…", self.files_dialog.open_page)
         self._item(file_menu, "Przywróć kopię bazy z pliku…", self.files.restore_from_file)
+        self._item(file_menu, "Wyślij kopię na Google Drive", self.upload_to_drive,
+                   enabled=self._can_upload_to_drive)  # fmt: skip
         file_menu.addSeparator()
         self._item(file_menu, "Zakończ", act["quit"], "quit")
 
@@ -240,6 +265,17 @@ class MainWindow(QMainWindow):
                    "pay_selected", self._can_pay)  # fmt: skip
         self._item(transaction_menu, "Pomiń termin transakcji cyklicznej", self.recurring.skip,
                    enabled=self._can_skip)  # fmt: skip
+        self._item(transaction_menu, "Zawieś lub wznów transakcję cykliczną",
+                   self.recurring.toggle_suspended, enabled=self._can_suspend)  # fmt: skip
+        transaction_menu.addSeparator()
+        self._item(transaction_menu, "Spłać pożyczkę…", self.loans.repay,
+                   enabled=self._can_repay_loan)  # fmt: skip
+        self._item(transaction_menu, "Pożycz więcej…", self.loans.lend_more,
+                   enabled=self._loan_selected)  # fmt: skip
+        self._item(transaction_menu, "Połącz transakcję z pożyczką…",
+                   self.wallets.link_to_loan, enabled=self._can_link_loan)  # fmt: skip
+        self._item(transaction_menu, "Odłącz transakcję od pożyczki",
+                   self.wallets.unlink_from_loan, enabled=self._can_unlink_loan)  # fmt: skip
         transaction_menu.addSeparator()
         self._item(transaction_menu, "Historia ceny produktu…",
                    self.products.show_price_history, enabled=self._has_product)  # fmt: skip
@@ -300,6 +336,8 @@ class MainWindow(QMainWindow):
             entry = self.wallets.selected_entry()
             if action == "duplicate":
                 return entry is not None and entry[0] == "transaction"
+            if action == "delete":
+                return entry is not None or bool(self.wallets.selected_entries())
             return entry is not None
         if tab is self.products:
             return action in ("edit", "duplicate") and self._has_product()
@@ -307,14 +345,33 @@ class MainWindow(QMainWindow):
             return action in ("edit", "delete") and self.recurring.selected_id() is not None
         if tab is self.categories:
             return action in ("edit", "delete") and self.categories.table.currentRow() >= 0
+        if tab is self.loans:
+            return action in ("edit", "delete") and self.loans.selected_id() is not None
         return False
+
+    def _can_upload_to_drive(self):
+        return self.settings.drive_ready() and not self.settings.drive_upload.running()
 
     def _has_product(self):
         return self.tabs.currentWidget() is self.products and (
             self.products.selected_transaction() is not None
         )
 
+    def _loan_selected(self):
+        return self.tabs.currentWidget() is self.loans and self.loans.selected_id() is not None
+
+    def _can_repay_loan(self):
+        return self.tabs.currentWidget() is self.loans and self.loans.can_repay()
+
+    def _can_link_loan(self):
+        return self.tabs.currentWidget() is self.wallets and self.wallets.can_link_loan()
+
+    def _can_unlink_loan(self):
+        return self.tabs.currentWidget() is self.wallets and self.wallets.can_unlink_loan()
+
     def _can_pay(self):
+        if self.tabs.currentWidget() is self.loans:
+            return self.loans.can_repay()
         row = self.recurring.table.currentRow()
         return (
             self.tabs.currentWidget() is self.recurring
@@ -328,6 +385,12 @@ class MainWindow(QMainWindow):
             and self.recurring.skip_button.isEnabled()
         )
 
+    def _can_suspend(self):
+        return (
+            self.tabs.currentWidget() is self.recurring
+            and self.recurring.suspend_button.isEnabled()
+        )
+
     # Działania
 
     def delete_selected(self):
@@ -338,6 +401,17 @@ class MainWindow(QMainWindow):
             self.recurring.delete()
         elif tab is self.categories:
             self.categories.delete()
+        elif tab is self.loans:
+            self.loans.delete()
+
+    def upload_to_drive(self, interactive=True):
+        if self.settings.upload_to_drive(interactive):
+            self.statusBar().showMessage("Wysyłanie kopii na Google Drive…")
+
+    def upload_on_startup(self):
+        """Kopia na Dysk przy starcie, jeśli włączona; wynik tylko na pasku stanu."""
+        if gdrive.load_config(database_path(self.db)).get("auto"):
+            self.upload_to_drive(interactive=False)
 
     def show_forecast(self):
         self.tabs.setCurrentWidget(self.wallets)
@@ -356,6 +430,9 @@ class MainWindow(QMainWindow):
     def select_period(self, key):
         combo = self.reports.period_combo
         combo.setCurrentIndex(combo.findData(key))
+
+    def show_selection_summary(self):
+        self.selection_label.setText(self.tabs.currentWidget().selection_summary())
 
     def show_due_count(self, count):
         index = self.tabs.indexOf(self.recurring)
@@ -394,6 +471,15 @@ class MainWindow(QMainWindow):
         self.refresh_all_tabs()
         self.show_due_count(count_due(self.db))
         self.history.refresh()
+
+    def new_loan(self):
+        """Nowa pożyczka z każdej zakładki; po zapisie pokazuje ją w zakładce Pożyczki."""
+        if self.tabs.currentWidget() is self.wallets:
+            wallet_id = self.wallets.wallet_id()
+        else:
+            wallet_id = None
+        if self.loans.create(wallet_id) is not None:
+            self.tabs.setCurrentWidget(self.loans)
 
     def new_transaction(self):
         """Działa z każdej zakładki, a po zapisie odświeża tę, która jest widoczna."""
