@@ -208,3 +208,23 @@ def test_not_joined_database_refuses_to_sync(tmp_path, folder):
     with pytest.raises(SyncError):
         synchronize(db, folder)
     db.close()
+
+
+def test_spec_covers_every_data_table(tmp_path):
+    """Nowa tabela z danymi musi trafić do sync_spec.json, inaczej nie dotrze do telefonu."""
+    from finanse.sync import SPEC
+
+    db = open_db(tmp_path / "spec.db")
+    tables = {
+        row[0]
+        for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            " AND name NOT LIKE 'sync_%' AND name NOT IN ('operations', 'change_log')"
+        )
+    }
+    children = {child for table in SPEC.values() for child in table.get("children", {})}
+    assert tables == set(SPEC) | children
+    for table in SPEC:
+        columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+        assert "uid" in columns, table
+    db.close()
