@@ -1,0 +1,106 @@
+package io.github.socek.finanse.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import io.github.socek.finanse.data.EXPENSE
+import io.github.socek.finanse.data.Repository
+import io.github.socek.finanse.data.Storage
+import io.github.socek.finanse.data.ValidationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.YearMonth
+
+sealed interface Screen {
+    data object Home : Screen
+    data class Transaction(
+        val id: Long? = null,
+        val kind: String = EXPENSE,
+        val walletId: Long? = null,
+        val recurringId: Long? = null,
+        val copyOf: Long? = null,
+    ) : Screen
+    data class Transfer(val id: Long? = null, val fromId: Long? = null) : Screen
+    data object Categories : Screen
+    data object Database : Screen
+}
+
+enum class Tab(val label: String) {
+    Wallets("Portfele"),
+    Entries("Operacje"),
+    Recurring("Cykliczne"),
+    Report("Raport"),
+}
+
+/** Stan całej aplikacji: nawigacja, wspólne filtry i licznik zmian danych. */
+class AppState(val storage: Storage) {
+    val repo: Repository get() = storage.repository
+
+    /** Zwiększany po każdym zapisie; ekrany wczytują dane ponownie, gdy się zmieni. */
+    var version by mutableIntStateOf(0)
+        private set
+
+    val stack = mutableStateListOf<Screen>(Screen.Home)
+    var tab by mutableStateOf(Tab.Wallets)
+
+    /** Portfele na liście operacji; pusty zbiór to wszystkie. */
+    var walletFilter by mutableStateOf<Set<Long>>(emptySet())
+    var month by mutableStateOf(YearMonth.now())
+    var search by mutableStateOf("")
+    var reportCurrency by mutableStateOf<String?>(null)
+
+    var message by mutableStateOf<String?>(null)
+
+    val screen: Screen get() = stack.last()
+
+    fun changed() {
+        version++
+    }
+
+    fun open(screen: Screen) {
+        stack.add(screen)
+    }
+
+    fun back() {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+
+    fun showWallet(walletId: Long) {
+        walletFilter = setOf(walletId)
+        tab = Tab.Entries
+    }
+}
+
+/** Wykonuje zapis w tle; zwraca komunikaty błędów, pustą listę po sukcesie. */
+suspend fun attempt(block: () -> Unit): List<String> = withContext(Dispatchers.IO) {
+    try {
+        block()
+        emptyList()
+    } catch (error: ValidationException) {
+        error.errors
+    } catch (error: Exception) {
+        listOf(error.message ?: error.toString())
+    }
+}
+
+/** Dane wczytane w tle; poprzednia wartość zostaje widoczna do czasu nowej. */
+@Composable
+fun <T> rememberLoaded(app: AppState, vararg keys: Any?, load: () -> T): T? {
+    var value by remember { mutableStateOf<T?>(null) }
+    LaunchedEffect(app.version, *keys) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                load()
+            } catch (error: Exception) {
+                app.message = error.message ?: error.toString()
+                null
+            }
+        } ?: value
+    }
+    return value
+}

@@ -54,6 +54,12 @@ po przeniesieniu projektu, bo plik zawiera jego ścieżkę:
 sed "s|@PROJECT_DIR@|$PWD|g" finanse.desktop.in > ~/.local/share/applications/finanse.desktop
 ```
 
+## Aplikacja na Androida
+
+W katalogu `android/` jest aplikacja na telefon, która korzysta z tego samego schematu
+bazy. Plik bazy można przenosić między komputerem a telefonem. Opis, instalacja i budowanie:
+[android/README.md](android/README.md).
+
 ## Pasek tytułowy
 
 Menedżery okien takie jak Hyprland czy sway nie rysują pasków tytułowych, więc aplikacja

@@ -1,0 +1,66 @@
+name: Android
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - "finanse/migrations/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "finanse/migrations/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Testy i budowa APK
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee build.log
+
+      - name: Błędy budowy jako adnotacja
+        if: failure()
+        run: |
+          message=$(grep -E "^e: |error:|FAILED|What went wrong|Could not|> " build.log | head -60 \
+            | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Budowa nie powiodła się::${message}"
+
+      - name: Nazwa pliku APK
+        run: cp app/build/outputs/apk/release/app-release.apk finanse.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finanse-apk
+          path: android/finanse.apk
+
+      # Wydanie z najnowszym APK, do pobrania wprost na telefonie, bez logowania.
+      - name: Wydanie „android-latest”
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-latest --cleanup-tag --yes || true
+          gh release create android-latest finanse.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Finanse na Androida (gałąź ${GITHUB_REF_NAME})" \
+            --notes "APK zbudowany automatycznie z commita ${GITHUB_SHA::7}. Zainstaluj plik finanse.apk na telefonie."

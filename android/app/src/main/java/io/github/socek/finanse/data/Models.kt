@@ -1,0 +1,178 @@
+package io.github.socek.finanse.data
+
+const val EXPENSE = "expense"
+const val INCOME = "income"
+const val WALLET_PLAIN = "plain"
+const val WALLET_VAT = "vat"
+val VAT_RATES = listOf(23, 8, 5, 0)
+
+data class Wallet(
+    val id: Long,
+    val name: String,
+    val currency: String,
+    val initialCents: Long,
+    val type: String,
+    val balanceCents: Long,
+) {
+    val hasVat: Boolean get() = type == WALLET_VAT
+}
+
+data class Category(
+    val id: Long,
+    val name: String,
+    val productCount: Long,
+    val recurringCount: Long,
+) {
+    /** Dlaczego kategorii nie można usunąć; pusty tekst, gdy można. */
+    val deletionBlockReason: String
+        get() {
+            val uses = buildList {
+                if (productCount > 0) add("produkty: $productCount")
+                if (recurringCount > 0) add("produkty transakcji cyklicznych: $recurringCount")
+            }
+            if (uses.isEmpty()) return ""
+            return "Można usunąć tylko pustą kategorię, a ta jest używana (${uses.joinToString(", ")})."
+        }
+}
+
+data class Product(
+    val name: String,
+    val categoryId: Long?,
+    val categoryName: String?,
+    val quantityE5: Long,
+    val unitPriceE5: Long,
+    val totalCents: Long,
+)
+
+sealed interface Entry {
+    val id: Long
+    val date: String
+    val createdAt: String
+    val description: String
+}
+
+data class TransactionEntry(
+    override val id: Long,
+    val walletId: Long,
+    val walletName: String,
+    val currency: String,
+    val kind: String,
+    override val date: String,
+    override val description: String,
+    override val createdAt: String,
+    val totalCents: Long,
+    val products: List<Product>,
+    val tags: List<String>,
+) : Entry
+
+data class TransferEntry(
+    override val id: Long,
+    val fromId: Long,
+    val fromName: String,
+    val fromCurrency: String,
+    val toId: Long,
+    val toName: String,
+    val toCurrency: String,
+    override val date: String,
+    override val description: String,
+    override val createdAt: String,
+    val amountFromCents: Long,
+    val amountToCents: Long,
+) : Entry
+
+data class Day(
+    val date: String,
+    val entries: List<Entry>,
+    val income: Map<String, Long>,
+    val expense: Map<String, Long>,
+)
+
+data class EntryList(
+    val days: List<Day>,
+    val income: Map<String, Long>,
+    val expense: Map<String, Long>,
+)
+
+/** Wiersz produktu w formularzu, z polami w postaci tekstu, jak w aplikacji na komputer. */
+data class ProductRow(
+    val name: String = "",
+    val categoryId: Long? = null,
+    val quantity: String = "1",
+    val price: String = "",
+    val total: String = "",
+    val vatRate: Int? = null,
+) {
+    val isEmpty: Boolean
+        get() = name.isBlank() && price.isBlank() && total.isBlank() && quantity.trim() in setOf("", "1")
+}
+
+data class TransactionDraft(
+    val walletId: Long?,
+    val kind: String,
+    val date: String,
+    val description: String,
+    val rows: List<ProductRow>,
+    val tags: String,
+)
+
+data class ParsedProduct(
+    val name: String,
+    val categoryId: Long?,
+    val quantityE5: Long,
+    val unitPriceE5: Long,
+    val totalE5: Long,
+    val totalCents: Long,
+    val vatRate: Int?,
+    val vatCents: Long,
+)
+
+data class TransferDraft(
+    val fromId: Long?,
+    val toId: Long?,
+    val date: String,
+    val description: String,
+    val amountFrom: String,
+    val amountTo: String,
+)
+
+data class Recurring(
+    val id: Long,
+    val walletId: Long,
+    val walletName: String,
+    val currency: String,
+    val kind: String,
+    val description: String,
+    val remaining: Long?,
+    val lastPaidOn: String?,
+    val nextDueOn: String?,
+    val periodUnit: String?,
+    val periodCount: Int?,
+    val productCount: Long,
+    val totalCents: Long?,
+    val categories: String?,
+) {
+    val finished: Boolean get() = remaining == 0L
+}
+
+data class CategoryAmount(
+    val categoryId: Long?,
+    val name: String,
+    val cents: Long,
+    val budgetCents: Long?,
+)
+
+data class Report(
+    val currency: String,
+    val incomeCents: Long,
+    val expenseCents: Long,
+    val expenses: List<CategoryAmount>,
+    val incomes: List<CategoryAmount>,
+)
+
+data class DatabaseInfo(
+    val path: String,
+    val sizeBytes: Long,
+    val schemaVersion: Int,
+    val wallets: Long,
+    val transactions: Long,
+)

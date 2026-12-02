@@ -1,0 +1,64 @@
+# Finanse na Androida
+
+Aplikacja na telefon do tej samej bazy co wersja na komputer. Jest napisana w Kotlinie
+z Jetpack Compose i ma dołączony własny SQLite. Schemat bazy tworzą te same pliki
+migracji z `finanse/migrations`, kopiowane do aplikacji przy każdym buildzie. Dzięki temu
+plik bazy można przenosić między telefonem a komputerem w obie strony.
+
+## Funkcje
+
+- portfele z saldami, sumy według walut, portfele z VAT
+- lista operacji według dni z wybranych portfeli, z przełączaniem miesięcy i szukaniem
+  po opisie, produktach i tagach
+- transakcje z wieloma produktami: kategoria, ilość, cena, wartość, stawka VAT, tagi,
+  podpowiedzi nazw z historii; duplikowanie transakcji
+- przelewy między portfelami, także w różnych walutach
+- płatności cykliczne: termin, wyróżnienie zaległych i zbliżających się, płatność
+  jednym przyciskiem i pomijanie terminu; licznik zaległych na pasku nawigacji
+- raport miesięczny w wybranej walucie: przychody, wydatki, bilans, podział na kategorie
+  i paski budżetów
+- kategorie: dodawanie, zmiana nazwy, usuwanie nieużywanych
+- zapis kopii bazy do pliku i wczytanie bazy z pliku, np. z komputera, a także kopia
+  przy każdym uruchomieniu i przed każdym przywróceniem
+
+Zmiany zapisują się w historii zmian tak samo jak na komputerze, więc widać je potem
+w oknie historii aplikacji na komputer.
+
+Szablony płatności cyklicznych, budżety, reguły i import wyciągów z CSV ustawia się na
+komputerze. Telefon korzysta z nich po przeniesieniu bazy.
+
+## Instalacja
+
+Każde wypchnięcie zmian w `android/` uruchamia workflow **Android** w GitHub Actions.
+Workflow uruchamia testy, buduje APK i publikuje go jako wydanie `android-latest`
+w zakładce *Releases* repozytorium. Na telefonie pobierz `finanse.apk` z tego wydania
+i zainstaluj (Android zapyta o zgodę na instalację z przeglądarki).
+
+APK jest podpisany kluczem z `app/debug.keystore`, takim samym przy każdym buildzie,
+więc nowa wersja instaluje się jako aktualizacja i dane zostają. To klucz do użytku
+prywatnego. Przed publikacją w sklepie trzeba go wymienić na własny, trzymany w sekretach.
+
+## Przenoszenie danych
+
+- **Komputer → telefon:** skopiuj `~/.finanse/finanse.db` na telefon (albo kopię
+  z `~/.finanse/backups`), a potem w aplikacji wybierz ⋮ → *Baza danych i kopie* →
+  *Wczytaj bazę z pliku*.
+- **Telefon → komputer:** w tym samym miejscu wybierz *Zapisz kopię bazy do pliku*,
+  przenieś plik na komputer i przywróć go w aplikacji na komputer.
+
+Baza to jeden plik, a nie synchronizacja: przeniesienie zastępuje całą bazę na drugim
+urządzeniu. Wpisuj więc dane na jednym urządzeniu naraz.
+
+## Budowanie lokalnie
+
+Potrzebne są JDK 17+ i Android SDK (np. z Android Studio):
+
+```sh
+cd android
+./gradlew testDebugUnitTest assembleRelease
+# APK: app/build/outputs/apk/release/app-release.apk
+```
+
+Nowa migracja w `finanse/migrations` trafia do aplikacji sama przy następnym buildzie.
+Jeśli dodaje kolumny, których używa telefon, trzeba też zaktualizować zapytania
+w `app/src/main/java/io/github/socek/finanse/data/Repository.kt`.
