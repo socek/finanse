@@ -28,6 +28,8 @@ from pathlib import Path
 
 FILE_NAME = "gdrive.json"
 FOLDER_NAME = "Finanse – kopie"
+# Folder plików synchronizacji, wspólny z aplikacją na Androida, która szuka go po nazwie.
+SYNC_FOLDER_NAME = "Finanse – synchronizacja"
 COPIES_KEPT = 30
 # Jeden zakres: przy kilku Google pokazuje pola wyboru i dostęp do Dysku łatwo pominąć.
 SCOPE = "https://www.googleapis.com/auth/drive.file"
@@ -190,11 +192,21 @@ class Drive:
         raise AssertionError("nieosiągalne")
 
     def list_files(self, query, fields="files(id,name,createdTime)"):
-        params = urllib.parse.urlencode(
-            {"q": query, "fields": fields, "orderBy": "createdTime", "pageSize": 1000}
-        )
-        _, body = self.call("GET", f"{FILES_URL}?{params}", action="Odczyt listy plików")
-        return _json(body).get("files", [])
+        """Wszystkie pasujące pliki, także ponad jedną stronę wyników."""
+        files, token = [], None
+        while True:
+            params = {"q": query, "fields": f"nextPageToken,{fields}", "orderBy": "createdTime",
+                      "pageSize": 1000}  # fmt: skip
+            if token:
+                params["pageToken"] = token
+            _, body = self.call(
+                "GET", f"{FILES_URL}?{urllib.parse.urlencode(params)}", action="Odczyt listy plików"
+            )
+            data = _json(body)
+            files += data.get("files", [])
+            token = data.get("nextPageToken")
+            if not token:
+                return files
 
     def folder_exists(self, folder_id):
         params = urllib.parse.urlencode({"fields": "id,trashed"})
@@ -218,14 +230,17 @@ class Drive:
 
     def upload(self, path, name, folder_id):
         """Wysyłka wznawialna w jednym kawałku: działa dla plików każdego rozmiaru."""
-        size = Path(path).stat().st_size
+        return self.upload_data(Path(path).read_bytes(), name, folder_id)
+
+    def upload_data(self, data, name, folder_id, mime="application/x-sqlite3"):
+        size = len(data)
         headers, _ = self.call(
             "POST",
             f"{UPLOAD_URL}?uploadType=resumable&fields=id",
             json.dumps({"name": name, "parents": [folder_id]}).encode(),
             {
                 "Content-Type": "application/json; charset=UTF-8",
-                "X-Upload-Content-Type": "application/x-sqlite3",
+                "X-Upload-Content-Type": mime,
                 "X-Upload-Content-Length": str(size),
             },
             action="Rozpoczęcie wysyłki",
@@ -233,18 +248,63 @@ class Drive:
         location = {key.lower(): value for key, value in headers.items()}.get("location")
         if not location:
             raise DriveError("Google nie zwrócił adresu wysyłki pliku.")
-        data = Path(path).read_bytes()
         _, body = self.call(
             "PUT",
             location,
             data,
-            {"Content-Type": "application/x-sqlite3", "Content-Length": str(len(data))},
+            {"Content-Type": mime, "Content-Length": str(size)},
             action="Wysyłka kopii",
         )
         return _json(body).get("id")
 
     def delete(self, file_id):
         self.call("DELETE", f"{FILES_URL}/{file_id}", action="Usunięcie starej kopii")
+
+    def download(self, file_id):
+        _, body = self.call("GET", f"{FILES_URL}/{file_id}?alt=media", action="Pobranie pliku")
+        return body
+
+
+class SyncFolder:
+    """Folder synchronizacji na Dysku jako transport dla sync.synchronize."""
+
+    def __init__(self, drive, folder_id):
+        self.drive = drive
+        self.folder_id = folder_id
+        self.ids = {}
+
+    @classmethod
+    def open(cls, database, http=None):
+        """Znajduje folder po nazwie, żeby telefon i komputer trafiły do tego samego."""
+        config = load_config(database)
+        if not is_connected(config):
+            raise DriveError("Najpierw połącz konto Google w Ustawieniach.")
+        drive = Drive(config["client_id"], config.get("client_secret", ""),
+                      config["refresh_token"], http)  # fmt: skip
+        folders = drive.list_files(
+            f"name = '{SYNC_FOLDER_NAME}' and mimeType = '{FOLDER_TYPE}' and trashed = false"
+        )
+        folder_id = folders[0]["id"] if folders else drive.create_folder(SYNC_FOLDER_NAME)
+        return cls(drive, folder_id)
+
+    def list(self):
+        files = self.drive.list_files(f"'{self.folder_id}' in parents and trashed = false")
+        self.ids = {file["name"]: file["id"] for file in files}
+        return sorted(self.ids)
+
+    def download(self, name):
+        if name not in self.ids:
+            self.list()
+        return self.drive.download(self.ids[name])
+
+    def upload(self, name, data):
+        mime = "application/json" if name.endswith(".json") else "application/x-sqlite3"
+        self.ids[name] = self.drive.upload_data(data, name, self.folder_id, mime)
+
+    def delete(self, name):
+        if name not in self.ids:
+            self.list()
+        self.drive.delete(self.ids.pop(name))
 
 
 # Logowanie

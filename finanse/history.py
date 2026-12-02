@@ -318,6 +318,7 @@ def history_text(db, max_rows=MAX_ROWS):
         groups.setdefault(key, []).append(row)
 
     names = _names(db)
+    remote = {row[0] for row in db.execute("SELECT id FROM operations WHERE remote = 1")}
     blocks = []
     if total > len(rows):
         blocks.append(f"Pokazano {len(rows)} najnowszych zmian z {total}.")
@@ -328,5 +329,7 @@ def history_text(db, max_rows=MAX_ROWS):
             header = _local_time(group[0]["changed_at"])
             if group[0]["operation_id"] is None:
                 header += " (zmiana spoza aplikacji)"
+            elif group[0]["operation_id"] in remote:
+                header += " (z synchronizacji z innym urządzeniem)"
             blocks.append("\n".join([header, *(f"  {line}" for line in lines)]))
     return "\n\n".join(blocks) if blocks else "Historia nie zawiera widocznych zmian."

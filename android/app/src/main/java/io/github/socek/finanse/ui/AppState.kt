@@ -51,6 +51,27 @@ class AppState(val storage: Storage) {
     var version by mutableIntStateOf(0)
         private set
 
+    /** Liczba zmian wpisanych na telefonie; po każdej synchronizacja rusza po chwili. */
+    var localChanges by mutableIntStateOf(0)
+        private set
+
+    var syncing by mutableStateOf(false)
+    var syncStatus by mutableStateOf<String?>(null)
+    var googleConnected by mutableStateOf(storage.prefs.getBoolean("google_connected", false))
+        private set
+    var syncAuto by mutableStateOf(storage.prefs.getBoolean("sync_auto", true))
+        private set
+
+    fun setGoogle(connected: Boolean) {
+        googleConnected = connected
+        storage.prefs.edit().putBoolean("google_connected", connected).apply()
+    }
+
+    fun setAutoSync(enabled: Boolean) {
+        syncAuto = enabled
+        storage.prefs.edit().putBoolean("sync_auto", enabled).apply()
+    }
+
     val stack = mutableStateListOf<Screen>(Screen.Home)
     var tab by mutableStateOf(Tab.Wallets)
 
@@ -65,6 +86,12 @@ class AppState(val storage: Storage) {
     val screen: Screen get() = stack.last()
 
     fun changed() {
+        version++
+        localChanges++
+    }
+
+    /** Dane zmieniły się poza ekranami, np. po synchronizacji: tylko odświeżenie widoków. */
+    fun reload() {
         version++
     }
 

@@ -25,6 +25,10 @@ class Storage(context: Context) {
 
     val repository = Repository { db }
     val loans = Loans({ db }, repository)
+    val sync = Sync({ db }, appContext.assets.open("sync_spec.json").bufferedReader().use { it.readText() })
+    val driveSync = DriveSync(this)
+    val cacheDir: File get() = appContext.cacheDir
+    val prefs: android.content.SharedPreferences = appContext.getSharedPreferences("finanse", Context.MODE_PRIVATE)
 
     private fun loadMigrations(): List<Migration> {
         val assets = appContext.assets

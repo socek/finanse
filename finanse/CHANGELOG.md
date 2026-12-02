@@ -2,6 +2,9 @@
 
 ## 0.3 (w przygotowaniu)
 
+- Synchronizacja z aplikacją na Androida przez Google Drive: urządzenia wymieniają same
+  zmiany i mogą pracować równolegle. Przy zmianie tego samego na obu zostaje późniejsza.
+  Ustawienia w części „Synchronizacja z telefonem”, a ręcznie **Plik → Synchronizuj z telefonem**.
 - Pożyczki udzielone i zaciągnięte w nowej zakładce Pożyczki (Ctrl+6), złożone z pozycji:
   kolejnych pożyczonych kwot i spłat, z tym, ile zostało po każdej z nich. Pozycja jest
   transakcją w portfelu albo kwotą poza portfelami. **Pożycz więcej…** dodaje kolejną kwotę,

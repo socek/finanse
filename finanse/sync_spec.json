@@ -1,0 +1,27 @@
+{
+  "comment": "Tabele synchronizowane między urządzeniami, wspólne dla aplikacji na komputer i na Androida. refs: kolumny z kluczem obcym, przesyłane jako uid wiersza; children: tabele zapisywane razem z wierszem rodzica; unique: grupy kolumn unikalnych; rename: kolumna, do której przy konflikcie nazw dopisuje się numer. order: kolejność wczytywania przy pierwszej synchronizacji.",
+  "tables": {
+    "wallets": {"refs": {}, "unique": [["name"]], "rename": "name"},
+    "categories": {"refs": {}, "unique": [["name"]], "rename": "name"},
+    "tags": {"refs": {}, "unique": [["name"]], "rename": "name"},
+    "loans": {"refs": {}},
+    "import_rules": {"refs": {"category_id": "categories"}},
+    "transactions": {
+      "refs": {"wallet_id": "wallets"},
+      "unique": [["wallet_id", "import_hash"]],
+      "children": {
+        "products": {"parent": "transaction_id", "refs": {"category_id": "categories"}, "order": "position"},
+        "transaction_tags": {"parent": "transaction_id", "refs": {"tag_id": "tags"}, "order": "id"}
+      }
+    },
+    "transfers": {"refs": {"from_wallet_id": "wallets", "to_wallet_id": "wallets"}},
+    "recurring_transactions": {
+      "refs": {"wallet_id": "wallets"},
+      "children": {
+        "recurring_products": {"parent": "recurring_id", "refs": {"category_id": "categories"}, "order": "position"}
+      }
+    },
+    "budgets": {"refs": {"category_id": "categories"}, "unique": [["category_id", "currency"]]},
+    "loan_items": {"refs": {"loan_id": "loans", "transaction_id": "transactions"}, "unique": [["transaction_id"]]}
+  }
+}

@@ -71,6 +71,14 @@ class FakeDrive:
             return 200, {}, json.dumps({"id": file_id}).encode()
         if method == "GET" and parsed.path == "/drive/v3/files":
             query = urllib.parse.parse_qs(parsed.query)["q"][0]
+            if query.startswith("name = "):
+                name = query.split("'")[1]
+                found = [
+                    {key: file[key] for key in ("id", "name")}
+                    for file in self.files.values()
+                    if file.get("name") == name and file.get("mimeType") == gdrive.FOLDER_TYPE
+                ]
+                return 200, {}, json.dumps({"files": found}).encode()
             parent = query.split("'")[1]
             found = [
                 {key: file[key] for key in ("id", "name", "createdTime")}
@@ -84,6 +92,8 @@ class FakeDrive:
         if method == "DELETE":
             del self.files[file_id]
             return 204, {}, b""
+        if "alt=media" in parsed.query:
+            return 200, {}, self.files[file_id]["data"]
         return 200, {}, json.dumps({"id": file_id, "trashed": False}).encode()
 
     def copies(self):
@@ -327,3 +337,45 @@ def test_main_window_uploads_on_startup_only_when_enabled(database, messages, mo
     assert "Połącz konto ponownie" in window.statusBar().currentMessage()
     assert messages == []  # przy starcie bez okienek
     db.close()
+
+
+def test_sync_through_drive_between_two_databases(tmp_path, monkeypatch):
+    from finanse import drive_sync
+    from finanse.db import init_db
+    from finanse.wallets import list_wallets
+
+    drive = FakeDrive()
+    monkeypatch.setattr(gdrive, "_http", drive)
+    paths = []
+    for name in ("komputer", "telefon"):
+        directory = tmp_path / name
+        directory.mkdir()
+        path = directory / "finanse.db"
+        init_db(str(path))
+        connected(path)
+        paths.append(path)
+    desktop, phone = paths
+    db = connect(str(desktop))
+    create_wallet(db, "Konto")
+    db.close()
+
+    with pytest.raises(gdrive.DriveError, match="nie jest włączona"):
+        drive_sync.sync_now(desktop)
+    drive_sync.start_now(desktop)
+    drive_sync.join_now(phone)
+    assert drive_sync.status(phone)[0]
+
+    db = connect(str(phone))
+    create_wallet(db, "Gotówka")
+    db.close()
+    assert drive_sync.sync_now(phone)[:2] == (1, 0)
+    assert drive_sync.sync_now(desktop)[:2] == (0, 1)
+    db = connect(str(desktop))
+    assert sorted(w["name"] for w in list_wallets(db)) == ["Gotówka", "Konto"]
+    db.close()
+    folders = [f for f in drive.files.values() if f.get("mimeType") == gdrive.FOLDER_TYPE]
+    assert [f["name"] for f in folders] == [gdrive.SYNC_FOLDER_NAME]
+
+    drive_sync.start_now(phone)  # nowy początek na telefonie
+    with pytest.raises(gdrive.DriveError, match="Dołącz ponownie"):
+        drive_sync.sync_now(desktop)

@@ -1,5 +1,6 @@
 """Okno główne: pasek menu, sześć zakładek z danymi i rzadziej używane strony w oknach."""
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QDialog,
@@ -30,6 +31,8 @@ from .reports_tab import ReportsTab
 from .settings_tab import SettingsTab
 from .themes import current_theme, theme_choices
 from .wallets_tab import WalletsTab
+
+SYNC_INTERVAL_MS = 5 * 60 * 1000
 
 
 class PageDialog(QDialog):
@@ -132,6 +135,7 @@ class MainWindow(QMainWindow):
         self.settings.drive_upload.finished.connect(
             lambda name: self.statusBar().showMessage(f"Wysłano kopię {name} na Google Drive.", 10000)
         )
+        self.settings.synchronized.connect(self._synchronized)
         self.settings.drive_upload.failed.connect(
             lambda message: self.statusBar().showMessage(
                 f"Nie udało się wysłać kopii na Google Drive: {message}", 30000
@@ -199,6 +203,8 @@ class MainWindow(QMainWindow):
         self._item(file_menu, "Przywróć kopię bazy z pliku…", self.files.restore_from_file)
         self._item(file_menu, "Wyślij kopię na Google Drive", self.upload_to_drive,
                    enabled=self._can_upload_to_drive)  # fmt: skip
+        self._item(file_menu, "Synchronizuj z telefonem", self.sync_now,
+                   enabled=lambda: self.settings.sync_ready())  # fmt: skip
         file_menu.addSeparator()
         self._item(file_menu, "Zakończ", act["quit"], "quit")
 
@@ -407,6 +413,29 @@ class MainWindow(QMainWindow):
     def upload_to_drive(self, interactive=True):
         if self.settings.upload_to_drive(interactive):
             self.statusBar().showMessage("Wysyłanie kopii na Google Drive…")
+
+    def sync_now(self, interactive=True):
+        if self.settings.sync_now(interactive):
+            self.statusBar().showMessage("Synchronizowanie z telefonem…")
+
+    def sync_on_startup(self):
+        """Synchronizacja przy starcie i co 5 minut, jeśli włączona; wynik na pasku stanu."""
+        if not gdrive.load_config(database_path(self.db)).get("sync_auto"):
+            return
+        self.sync_now(interactive=False)
+        if getattr(self, "sync_timer", None) is None:
+            self.sync_timer = QTimer(self)
+            self.sync_timer.timeout.connect(self._sync_periodically)
+            self.sync_timer.start(SYNC_INTERVAL_MS)
+
+    def _sync_periodically(self):
+        if gdrive.load_config(database_path(self.db)).get("sync_auto"):
+            self.sync_now(interactive=False)
+
+    def _synchronized(self, message, changed):
+        self.statusBar().showMessage(message, 30000)
+        if changed:
+            self.after_restore()
 
     def upload_on_startup(self):
         """Kopia na Dysk przy starcie, jeśli włączona; wynik tylko na pasku stanu."""

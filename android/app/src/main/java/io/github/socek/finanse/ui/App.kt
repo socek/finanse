@@ -40,12 +40,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private const val AUTO_SYNC_DELAY_MS = 10_000L
 
 @Composable
 fun App(app: AppState) {
     BackHandler(enabled = app.stack.size > 1) { app.back() }
     BackHandler(enabled = app.stack.size == 1 && app.tab != Tab.Wallets) { app.tab = Tab.Wallets }
+
+    // Automatyczna synchronizacja: po uruchomieniu i chwilę po każdej zmianie na telefonie.
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        if (app.syncAuto && app.googleConnected && withContext(Dispatchers.IO) { app.storage.driveSync.enabled() }) {
+            app.runSync(context, SyncAction.Sync, quiet = true)
+        }
+    }
+    LaunchedEffect(app.localChanges) {
+        if (app.localChanges == 0 || !app.syncAuto || !app.googleConnected) return@LaunchedEffect
+        delay(AUTO_SYNC_DELAY_MS)
+        if (withContext(Dispatchers.IO) { app.storage.driveSync.enabled() }) {
+            app.runSync(context, SyncAction.Sync, quiet = true)
+        }
+    }
 
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(app.message) {
@@ -135,7 +156,7 @@ fun MainTopBar(app: AppState, title: String, actions: @Composable RowScope.() ->
                     menu = false
                     app.open(Screen.Categories)
                 })
-                DropdownMenuItem(text = { Text("Baza danych i kopie") }, onClick = {
+                DropdownMenuItem(text = { Text("Baza danych i synchronizacja") }, onClick = {
                     menu = false
                     app.open(Screen.Database)
                 })

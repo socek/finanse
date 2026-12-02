@@ -23,7 +23,7 @@ packages = ["finanse", "finanse.gui"]
 version = { attr = "finanse.__version__" }
 
 [tool.setuptools.package-data]
-finanse = ["CHANGELOG.md", "migrations/*.sql"]
+finanse = ["CHANGELOG.md", "migrations/*.sql", "sync_spec.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

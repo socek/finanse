@@ -98,6 +98,45 @@ Dane klienta i token są w pliku `gdrive.json` obok bazy, z prawami tylko dla w�
 Token pozwala tylko na pliki aplikacji, ale chroń go jak samą bazę. **Rozłącz** w ustawieniach
 usuwa token z pliku; dostęp można też cofnąć na stronie konta Google.
 
+## Synchronizacja z telefonem
+
+Komputer i telefon z aplikacją na Androida mogą pracować na tych samych danych i wpisywać
+je równolegle, także bez internetu. Wymieniają tylko zmiany, przez folder
+„Finanse – synchronizacja” na Dysku Google. Każde urządzenie zapisuje w nim własne pliki
+zmian (`changes-….json`) i wczytuje pliki pozostałych.
+
+- Wiersze mają wspólny identyfikator (`uid`), więc numery wierszy w bazach mogą się różnić.
+- Transakcja z produktami i tagami to jedna całość. Gdy tę samą rzecz zmieniono na obu
+  urządzeniach, zostaje późniejsza zmiana. Usunięcie też jest zmianą.
+- Gdy na obu urządzeniach powstanie kategoria, tag albo portfel o tej samej nazwie, jedna
+  z nich dostaje numer, np. „Kino (2)”.
+- Zmiany z drugiego urządzenia są w historii zmian z dopiskiem „z synchronizacji”.
+
+Jak włączyć:
+
+1. Połącz konto Google w **Edycja → Ustawienia** (patrz wyżej).
+2. W części „Synchronizacja z telefonem” kliknij **Zacznij z danymi z tego komputera…**.
+   Na Dysk trafi kopia bazy, od której zacznie telefon.
+3. Na telefonie: ⋮ → **Baza danych i synchronizacja** → **Połącz z kontem Google** →
+   **Dołącz i pobierz dane z Dysku**. Dane w telefonie zostaną zastąpione danymi z komputera.
+
+Dalej synchronizację uruchamia **Plik → Synchronizuj z telefonem** albo przycisk w ustawieniach.
+Opcja „Synchronizuj przy uruchomieniu i co 5 minut” robi to sama. Telefon synchronizuje się
+po uruchomieniu i chwilę po każdej zmianie.
+
+Do telefonu potrzebny jest drugi klient OAuth w tym samym projekcie Google Cloud, bo zakres
+`drive.file` pokazuje aplikacji tylko pliki z jej projektu:
+
+1. W *Clients* utwórz klienta typu **Android**.
+2. Podaj nazwę pakietu `io.github.socek.finanse` i odcisk SHA-1 klucza, którym podpisany
+   jest APK z repozytorium (`android/app/debug.keystore`):
+   `82:58:25:58:39:76:06:26:95:04:C5:94:64:19:20:2B:8D:27:14:22`.
+
+Klient Android nie ma pliku do pobrania: Google rozpoznaje aplikację po pakiecie i podpisie.
+
+Przywrócenie kopii bazy na jednym urządzeniu cofa też jego stan synchronizacji. Po takim
+przywróceniu wyłącz synchronizację na tym urządzeniu i dołącz ponownie.
+
 ## Wersja i historia zmian
 
 Wersja jest w `finanse/__init__.py`, a historia zmian w `finanse/CHANGELOG.md`.

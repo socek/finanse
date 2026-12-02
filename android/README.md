@@ -48,7 +48,22 @@ APK jest podpisany kluczem z `app/debug.keystore`, takim samym przy każdym buil
 więc nowa wersja instaluje się jako aktualizacja i dane zostają. To klucz do użytku
 prywatnego. Przed publikacją w sklepie trzeba go wymienić na własny, trzymany w sekretach.
 
-## Przenoszenie danych
+## Synchronizacja z komputerem
+
+Telefon i komputer wymieniają zmiany przez folder „Finanse – synchronizacja” na Dysku Google,
+więc dane można wpisywać na obu urządzeniach równolegle. Konfiguracja i zasady są w głównym
+README, w części „Synchronizacja z telefonem”. W skrócie: na komputerze kliknij **Zacznij
+z danymi z tego komputera…**, a w telefonie ⋮ → **Baza danych i synchronizacja** →
+**Połącz z kontem Google** → **Dołącz i pobierz dane z Dysku**.
+
+Telefon potrzebuje klienta OAuth typu Android w tym samym projekcie Google Cloud co komputer:
+pakiet `io.github.socek.finanse`, SHA-1
+`82:58:25:58:39:76:06:26:95:04:C5:94:64:19:20:2B:8D:27:14:22`.
+
+Logika synchronizacji jest w `data/Sync.kt` i odpowiada `finanse/sync.py`. Opis tabel
+(`finanse/sync_spec.json`) jest wspólny i trafia do aplikacji przy buildzie.
+
+## Przenoszenie danych bez synchronizacji
 
 - **Komputer → telefon:** skopiuj `~/.finanse/finanse.db` na telefon (albo kopię
   z `~/.finanse/backups`), a potem w aplikacji wybierz ⋮ → *Baza danych i kopie* →

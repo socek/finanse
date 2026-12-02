@@ -6,15 +6,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Migracje bazy są wspólne z aplikacją na komputer: jedno źródło prawdy w finanse/migrations,
-// kopiowane do assets przy każdym buildzie. Dzięki temu plik bazy da się przenosić
-// między telefonem a komputerem.
-val migrationsSource = rootProject.file("../finanse/migrations")
+// Migracje bazy i opis synchronizowanych tabel są wspólne z aplikacją na komputer: jedno
+// źródło prawdy w katalogu finanse, kopiowane do assets przy każdym buildzie. Dzięki temu
+// telefon i komputer mają ten sam schemat bazy i ten sam format synchronizacji.
+val finanseSource = rootProject.file("../finanse")
+val migrationsSource = File(finanseSource, "migrations")
 val generatedAssets = layout.buildDirectory.dir("generated/finanseAssets").get().asFile
 
 val copyMigrations by tasks.registering(Sync::class) {
-    from(migrationsSource) { include("*.sql") }
-    into(File(generatedAssets, "migrations"))
+    from(migrationsSource) {
+        include("*.sql")
+        into("migrations")
+    }
+    from(finanseSource) { include("sync_spec.json") }
+    into(generatedAssets)
 }
 
 android {
@@ -68,7 +73,10 @@ android {
     }
 
     testOptions {
-        unitTests.all { it.systemProperty("finanse.migrations", migrationsSource.absolutePath) }
+        unitTests.all {
+            it.systemProperty("finanse.migrations", migrationsSource.absolutePath)
+            it.systemProperty("finanse.spec", File(finanseSource, "sync_spec.json").absolutePath)
+        }
     }
 }
 
@@ -93,6 +101,10 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+
+    // Zgoda na dostęp do Google Drive (zakres drive.file) bez logowania w samej aplikacji.
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
 
     // SQLite dołączony do aplikacji: ta sama, nowa wersja na każdym telefonie, z funkcjami
     // JSON, których używają triggery dziennika zmian.

@@ -65,6 +65,7 @@ def main(argv=None):
     window = MainWindow(db)
     window.show()
     window.upload_on_startup()
+    window.sync_on_startup()
     try:
         return app.exec()
     finally:

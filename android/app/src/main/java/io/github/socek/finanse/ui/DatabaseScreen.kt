@@ -72,7 +72,7 @@ fun DatabaseScreen(app: AppState) {
         if (uri != null) restoring = RestoreSource.Picked(uri)
     }
 
-    Scaffold(topBar = { BackTopBar(app, "Baza danych") }) { padding ->
+    Scaffold(topBar = { BackTopBar(app, "Baza danych i synchronizacja") }) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
@@ -82,6 +82,8 @@ fun DatabaseScreen(app: AppState) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ErrorBox(errors)
+            SyncSection(app)
+            SectionTitle("Plik bazy", Modifier.padding(top = 8.dp))
             info?.let {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

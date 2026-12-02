@@ -41,6 +41,7 @@ def test_every_data_column_is_logged(db):
         for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
             " AND name NOT IN ('operations', 'change_log') AND name NOT LIKE 'sqlite_%'"
+            " AND name NOT LIKE 'sync_%'"
         )
     ]
     assert len(tables) == 13

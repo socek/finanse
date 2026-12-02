@@ -38,7 +38,7 @@ class SqlSplitterTest {
         val expected = mapOf(
             1 to 6, 2 to 11, 3 to 13, 4 to 4, 5 to 25, 6 to 9,
             7 to 17, 8 to 23, 9 to 10, 10 to 4, 11 to 9, 12 to 4,
-            13 to 7, 14 to 9, 15 to 21,
+            13 to 7, 14 to 9, 15 to 21, 16 to 146,
         )
         val files = directory.listFiles { file -> file.name.endsWith(".sql") }.orEmpty().associateBy { it.name.take(3).toInt() }
         for ((number, count) in expected) {

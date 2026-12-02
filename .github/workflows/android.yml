@@ -5,11 +5,13 @@ on:
     paths:
       - "android/**"
       - "finanse/migrations/**"
+      - "finanse/sync_spec.json"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
       - "finanse/migrations/**"
+      - "finanse/sync_spec.json"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 
