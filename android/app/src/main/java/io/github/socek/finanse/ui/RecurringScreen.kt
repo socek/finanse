@@ -27,8 +27,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.socek.finanse.data.EXPENSE
+import io.github.socek.finanse.data.INCOME
+import io.github.socek.finanse.data.Money
 import io.github.socek.finanse.data.Recurring
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -61,7 +65,7 @@ private fun periodText(unit: String?, count: Int?): String = when {
 }
 
 private fun daysUntilDue(item: Recurring): Long? {
-    if (item.nextDueOn == null || item.finished) return null
+    if (item.nextDueOn == null || item.finished || item.suspended) return null
     return ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(item.nextDueOn))
 }
 
@@ -100,8 +104,20 @@ fun RecurringScreen(app: AppState) {
                     item,
                     onPay = { app.open(Screen.Transaction(recurringId = item.id, kind = item.kind)) },
                     onSkip = { skipping = item },
+                    onSuspend = {
+                        scope.launch {
+                            val errors = attempt { app.repo.setSuspended(item.id, !item.suspended) }
+                            if (errors.isEmpty()) {
+                                app.changed()
+                                app.message = if (item.suspended) "Wznowiono „${item.description}”." else "Zawieszono „${item.description}”."
+                            } else {
+                                app.message = errors.joinToString("\n")
+                            }
+                        }
+                    },
                 )
             }
+            item(key = "totals") { RecurringTotals(items) }
         }
     }
 
@@ -121,11 +137,31 @@ fun RecurringScreen(app: AppState) {
     }
 }
 
+/** Sumy wydatków i przychodów według walut, bez zakończonych, zawieszonych i bez ustalonej kwoty. */
 @Composable
-private fun RecurringCard(item: Recurring, onPay: () -> Unit, onSkip: () -> Unit) {
+private fun RecurringTotals(items: List<Recurring>) {
+    val counted = items.filter { it.countsToTotals }
+    val expense = counted.filter { it.kind == EXPENSE }.groupBy { it.currency }.mapValues { (_, l) -> l.sumOf { it.totalCents ?: 0L } }
+    val income = counted.filter { it.kind == INCOME }.groupBy { it.currency }.mapValues { (_, l) -> l.sumOf { it.totalCents ?: 0L } }
+    val colors = LocalAmountColors.current
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("Suma", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        if (expense.isEmpty() && income.isEmpty()) Text("Brak kwot do zsumowania.", style = MaterialTheme.typography.bodyMedium)
+        if (expense.isNotEmpty()) Text("Wydatki: " + Money.formatTotals(expense, "−"), color = colors.expense)
+        if (income.isNotEmpty()) Text("Przychody: " + Money.formatTotals(income, "+"), color = colors.income)
+        Text(
+            "Bez zakończonych, zawieszonych i tych z kwotą ustalaną przy płatności.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun RecurringCard(item: Recurring, onPay: () -> Unit, onSkip: () -> Unit, onSuspend: () -> Unit) {
     val colors = LocalAmountColors.current
     val days = daysUntilDue(item)
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth().alpha(if (item.suspended) 0.6f else 1f)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(item.description, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -143,6 +179,11 @@ private fun RecurringCard(item: Recurring, onPay: () -> Unit, onSkip: () -> Unit
             )
             when {
                 item.finished -> Text("Zakończona: licznik doszedł do zera", style = MaterialTheme.typography.bodyMedium)
+                item.suspended -> Text(
+                    "Zawieszona" + (item.nextDueOn?.let { " · termin ${formatDate(it)}" } ?: "") +
+                        ": nie liczy się do sum ani płatności po terminie",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 days != null -> Text(
                     "Termin: ${formatDate(item.nextDueOn!!)} (${dueText(days)})",
                     color = when {
@@ -163,7 +204,8 @@ private fun RecurringCard(item: Recurring, onPay: () -> Unit, onSkip: () -> Unit
             if (!item.finished) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                     Button(onClick = onPay) { Text("Zapłać") }
-                    if (item.nextDueOn != null) TextButton(onClick = onSkip) { Text("Pomiń termin") }
+                    if (item.nextDueOn != null && !item.suspended) TextButton(onClick = onSkip) { Text("Pomiń") }
+                    TextButton(onClick = onSuspend) { Text(if (item.suspended) "Wznów" else "Zawieś") }
                 }
             }
         }

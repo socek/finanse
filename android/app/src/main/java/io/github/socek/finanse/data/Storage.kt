@@ -24,6 +24,7 @@ class Storage(context: Context) {
     val db: Db get() = current ?: synchronized(this) { current ?: openDatabase().also { current = it } }
 
     val repository = Repository { db }
+    val loans = Loans({ db }, repository)
 
     private fun loadMigrations(): List<Migration> {
         val assets = appContext.assets

@@ -63,6 +63,7 @@ data class TransactionEntry(
     val totalCents: Long,
     val products: List<Product>,
     val tags: List<String>,
+    val loanPerson: String? = null,
 ) : Entry
 
 data class TransferEntry(
@@ -150,8 +151,12 @@ data class Recurring(
     val productCount: Long,
     val totalCents: Long?,
     val categories: String?,
+    val suspended: Boolean,
 ) {
     val finished: Boolean get() = remaining == 0L
+
+    /** Liczy się do sum: nie jest zakończona ani zawieszona i ma ustaloną kwotę. */
+    val countsToTotals: Boolean get() = totalCents != null && productCount > 0 && !finished && !suspended
 }
 
 data class CategoryAmount(

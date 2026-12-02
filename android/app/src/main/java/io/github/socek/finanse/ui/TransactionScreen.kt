@@ -35,6 +35,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import io.github.socek.finanse.data.Category
 import io.github.socek.finanse.data.EXPENSE
 import io.github.socek.finanse.data.INCOME
+import io.github.socek.finanse.data.Loan
+import io.github.socek.finanse.data.Loans
 import io.github.socek.finanse.data.Money
 import io.github.socek.finanse.data.ProductRow
 import io.github.socek.finanse.data.TransactionDraft
@@ -65,6 +68,8 @@ private data class TransactionForm(
     val wallets: List<Wallet>,
     val categories: List<Category>,
     val suggestions: List<ProductRow>,
+    val loan: Loan? = null,
+    val loans: List<Loan> = emptyList(),
 )
 
 @Composable
@@ -93,7 +98,11 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 rows = listOf(ProductRow()),
                 tags = "",
             )
-            TransactionForm(draft, wallets, repo.categories(), repo.productSuggestions())
+            TransactionForm(
+                draft, wallets, repo.categories(), repo.productSuggestions(),
+                loan = screen.id?.let { app.loans.loanOfTransaction(it) },
+                loans = if (screen.id != null) app.loans.loans() else emptyList(),
+            )
         }
     }
 
@@ -194,6 +203,16 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (screen.id != null) {
+                LoanLink(
+                    app = app,
+                    transactionId = screen.id,
+                    loan = current.loan,
+                    candidates = current.loans.filter { it.currency == wallet?.currency },
+                    onChange = { loan -> form = current.copy(loan = loan) },
+                )
+            }
+
             Text("Produkty", style = MaterialTheme.typography.titleMedium)
             draft.rows.forEachIndexed { index, row ->
                 ProductEditor(
@@ -239,6 +258,56 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 }
             },
             onDismiss = { confirmDelete = false },
+        )
+    }
+}
+
+/** Powiązanie transakcji z pożyczką: pokazuje je albo pozwala połączyć i odłączyć. */
+@Composable
+private fun LoanLink(app: AppState, transactionId: Long, loan: Loan?, candidates: List<Loan>, onChange: (Loan?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    if (loan != null) {
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Pożyczka: ${loan.person} (${Loans.directionName(loan.direction).lowercase()})",
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { app.open(Screen.Loan(loan.id)) }) { Text("Otwórz") }
+                TextButton(onClick = {
+                    scope.launch {
+                        val errors = attempt { app.loans.unlink(transactionId) }
+                        if (errors.isEmpty()) {
+                            app.changed()
+                            onChange(null)
+                            app.message = "Odłączono od pożyczki."
+                        } else {
+                            app.message = errors.joinToString("\n")
+                        }
+                    }
+                }) { Text("Odłącz") }
+            }
+        }
+    } else if (candidates.isNotEmpty()) {
+        SelectField(
+            label = "Połącz z pożyczką",
+            options = candidates,
+            selected = null,
+            text = { "${it.person} (${Loans.directionName(it.direction).lowercase()})" },
+            onSelect = { chosen ->
+                scope.launch {
+                    val errors = attempt { app.loans.link(chosen.id, transactionId) }
+                    if (errors.isEmpty()) {
+                        app.changed()
+                        onChange(chosen)
+                        app.message = "Dodano do pożyczki „${chosen.person}”."
+                    } else {
+                        app.message = errors.joinToString("\n")
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            emptyText = "brak",
         )
     }
 }

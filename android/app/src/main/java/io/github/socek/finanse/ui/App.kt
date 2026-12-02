@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.Badge
@@ -60,6 +61,9 @@ fun App(app: AppState) {
                 Screen.Home -> HomeScreen(app)
                 is Screen.Transaction -> TransactionScreen(app, screen)
                 is Screen.Transfer -> TransferScreen(app, screen)
+                is Screen.Loan -> LoanScreen(app, screen)
+                is Screen.LoanEdit -> LoanEditScreen(app, screen)
+                is Screen.LoanItem -> LoanItemScreen(app, screen)
                 Screen.Categories -> CategoriesScreen(app)
                 Screen.Database -> DatabaseScreen(app)
             }
@@ -78,6 +82,7 @@ private fun Tab.icon(): ImageVector = when (this) {
     Tab.Wallets -> Icons.Filled.AccountBalanceWallet
     Tab.Entries -> Icons.Filled.Receipt
     Tab.Recurring -> Icons.Filled.EventRepeat
+    Tab.Loans -> Icons.Filled.People
     Tab.Report -> Icons.Filled.PieChart
 }
 
@@ -98,7 +103,7 @@ private fun HomeScreen(app: AppState) {
                                 Icon(tab.icon(), null)
                             }
                         },
-                        label = { Text(tab.label) },
+                        label = { Text(tab.label, maxLines = 1) },
                     )
                 }
             }
@@ -109,6 +114,7 @@ private fun HomeScreen(app: AppState) {
                 Tab.Wallets -> WalletsScreen(app)
                 Tab.Entries -> EntriesScreen(app)
                 Tab.Recurring -> RecurringScreen(app)
+                Tab.Loans -> LoansScreen(app)
                 Tab.Report -> ReportScreen(app)
             }
         }

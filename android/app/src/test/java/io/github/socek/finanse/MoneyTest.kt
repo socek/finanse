@@ -1,6 +1,13 @@
 package io.github.socek.finanse
 
+import io.github.socek.finanse.data.BORROWED
+import io.github.socek.finanse.data.EXPENSE
+import io.github.socek.finanse.data.INCOME
+import io.github.socek.finanse.data.LENT
+import io.github.socek.finanse.data.Loans
 import io.github.socek.finanse.data.Money
+import io.github.socek.finanse.data.PRINCIPAL
+import io.github.socek.finanse.data.REPAYMENT
 import io.github.socek.finanse.data.Repository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -55,5 +62,15 @@ class MoneyTest {
     fun sortsPolishLetters() {
         val names = listOf("łódź", "Lato", "zebra", "Żaba", "ćma", "Car")
         assertEquals(listOf("Car", "ćma", "Lato", "łódź", "zebra", "Żaba"), names.sortedBy { Repository.polishSortKey(it) })
+    }
+
+    @Test
+    fun loanRolesFollowDirection() {
+        assertEquals(PRINCIPAL, Loans.roleOf(LENT, EXPENSE))
+        assertEquals(REPAYMENT, Loans.roleOf(LENT, INCOME))
+        assertEquals(PRINCIPAL, Loans.roleOf(BORROWED, INCOME))
+        assertEquals(REPAYMENT, Loans.roleOf(BORROWED, EXPENSE))
+        assertEquals(EXPENSE, Loans.kindOf(BORROWED, REPAYMENT))
+        assertEquals("Pożyczka od Jan", Loans.defaultDescription(BORROWED, "Jan", PRINCIPAL))
     }
 }

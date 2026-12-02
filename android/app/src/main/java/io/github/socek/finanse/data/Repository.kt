@@ -102,15 +102,65 @@ class Repository(private val dbProvider: () -> Db) {
     ) { Category(it.getLong(0), it.getText(1), it.getLong(2), it.getLong(3)) }
         .sortedBy { polishSortKey(it.name) }
 
-    fun saveCategory(id: Long?, name: String) {
+    /** Waluty, w których można ustawić budżet: portfeli i już istniejących budżetów. */
+    fun budgetCurrencies(): List<String> =
+        db.query("SELECT currency FROM wallets UNION SELECT currency FROM budgets ORDER BY 1") { it.getText(0) }
+
+    /** Miesięczne budżety kategorii: {kategoria: {waluta: grosze}}. */
+    fun budgets(): Map<Long, Map<String, Long>> {
+        val result = mutableMapOf<Long, MutableMap<String, Long>>()
+        db.query("SELECT category_id, currency, amount_cents FROM budgets") {
+            result.getOrPut(it.getLong(0)) { mutableMapOf() }[it.getText(1)] = it.getLong(2)
+        }
+        return result
+    }
+
+    /**
+     * Nazwa i miesięczne budżety ({waluta: tekst kwoty}, pusty tekst usuwa limit) zapisane
+     * razem albo wcale. Błędy nazwy i kwot są zgłaszane jednocześnie, jak update_category.
+     */
+    fun saveCategory(id: Long?, name: String, budgets: Map<String, String> = emptyMap()) {
+        val errors = mutableListOf<String>()
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > MAX_CATEGORY_NAME) {
-            throw ValidationException("Podaj nazwę kategorii (do $MAX_CATEGORY_NAME znaków).")
+            errors.add("Podaj nazwę kategorii (do $MAX_CATEGORY_NAME znaków).")
+        }
+        val parsed = mutableMapOf<String, Long?>()
+        for ((currency, raw) in budgets) {
+            val text = raw.trim()
+            if (text.isEmpty()) {
+                parsed[currency] = null
+                continue
+            }
+            val cents = Money.parseMoneyOrNull(text) ?: 0L
+            if (cents <= 0) errors.add("Podaj poprawny budżet w $currency albo zostaw pole puste.")
+            parsed[currency] = cents
+        }
+        if (errors.isNotEmpty()) throw ValidationException(errors)
+        if (id != null && db.one("SELECT 1 FROM categories WHERE id = ?", id) { true } == null) {
+            throw ValidationException("Ta kategoria już nie istnieje.")
         }
         try {
             db.operation {
-                if (id == null) db.exec("INSERT INTO categories (name) VALUES (?)", clean)
-                else db.exec("UPDATE categories SET name = ? WHERE id = ?", clean, id)
+                val categoryId = if (id == null) {
+                    db.insert("INSERT INTO categories (name) VALUES (?)", clean)
+                } else {
+                    db.exec("UPDATE categories SET name = ? WHERE id = ?", clean, id)
+                    id
+                }
+                for ((currency, cents) in parsed) {
+                    if (cents == null) {
+                        db.exec("DELETE FROM budgets WHERE category_id = ? AND currency = ?", categoryId, currency)
+                    } else {
+                        db.exec(
+                            """
+                            INSERT INTO budgets (category_id, currency, amount_cents) VALUES (?, ?, ?)
+                            ON CONFLICT (category_id, currency) DO UPDATE SET amount_cents = excluded.amount_cents
+                            """,
+                            categoryId, currency, cents,
+                        )
+                    }
+                }
             }
         } catch (error: Exception) {
             if (isUniqueViolation(error)) throw ValidationException("Masz już kategorię o tej nazwie.")
@@ -216,6 +266,18 @@ class Repository(private val dbProvider: () -> Db) {
             *ids, from, to,
         ) { tags.getOrPut(it.getLong(0)) { mutableListOf() }.add(it.getText(1)) }
 
+        val loanPeople = mutableMapOf<Long, String>()
+        db.query(
+            """
+            SELECT li.transaction_id, l.person
+            FROM loan_items li
+            JOIN loans l ON l.id = li.loan_id
+            JOIN transactions t ON t.id = li.transaction_id
+            WHERE t.wallet_id IN ($marks) AND t.occurred_on >= ? AND t.occurred_on <= ?
+            """,
+            *ids, from, to,
+        ) { loanPeople[it.getLong(0)] = it.getText(1) }
+
         val transactions = db.query(
             """
             SELECT t.id, t.wallet_id, w.name, w.currency, t.kind, t.occurred_on, t.description,
@@ -231,6 +293,7 @@ class Repository(private val dbProvider: () -> Db) {
                 id, it.getLong(1), it.getText(2), it.getText(3), it.getText(4), it.getText(5),
                 it.getText(6), it.getText(7), it.getLong(8), products[id].orEmpty(),
                 tags[id].orEmpty().sortedBy { name -> polishSortKey(name) },
+                loanPeople[id],
             )
         }
 
@@ -379,6 +442,12 @@ class Repository(private val dbProvider: () -> Db) {
         return id
     }
 
+    /** Walidacja i zapis transakcji wewnątrz trwającej operacji, np. pozycji pożyczki. */
+    internal fun insertValidatedTransaction(draft: TransactionDraft): Long {
+        val valid = validateTransaction(draft.walletId, draft)
+        return insertTransaction(draft.walletId!!, draft.kind, valid)
+    }
+
     fun createTransaction(draft: TransactionDraft): Long {
         val valid = validateTransaction(draft.walletId, draft)
         return db.operation { insertTransaction(draft.walletId!!, draft.kind, valid) }
@@ -397,6 +466,14 @@ class Repository(private val dbProvider: () -> Db) {
             db.exec("DELETE FROM products WHERE transaction_id = ?", id)
             insertProducts(id, valid.products)
             setTransactionTags(id, valid.tags)
+        }
+    }
+
+    /** Usuwa kilka operacji naraz, jako jedną operację w historii zmian. */
+    fun deleteEntries(transactionIds: List<Long>, transferIds: List<Long>) {
+        db.operation {
+            transactionIds.forEach { db.exec("DELETE FROM transactions WHERE id = ?", it) }
+            transferIds.forEach { db.exec("DELETE FROM transfers WHERE id = ?", it) }
         }
     }
 
@@ -525,12 +602,13 @@ class Repository(private val dbProvider: () -> Db) {
                     FROM recurring_products rp
                     JOIN categories c ON c.id = rp.category_id
                     WHERE rp.recurring_id = r.id
-               ))
+               )),
+               r.suspended
         FROM recurring_transactions r
         JOIN wallets w ON w.id = r.wallet_id
         LEFT JOIN recurring_products p ON p.recurring_id = r.id
         GROUP BY r.id
-        ORDER BY r.remaining IS NOT NULL AND r.remaining = 0,
+        ORDER BY r.remaining IS NOT NULL AND r.remaining = 0, r.suspended,
                  r.next_due_on IS NULL, r.next_due_on,
                  w.name, r.description, r.id
         """,
@@ -538,7 +616,7 @@ class Repository(private val dbProvider: () -> Db) {
         Recurring(
             it.getLong(0), it.getLong(1), it.getText(2), it.getText(3), it.getText(4), it.getText(5),
             it.longOrNull(6), it.textOrNull(7), it.textOrNull(8), it.textOrNull(9), it.intOrNull(10),
-            it.getLong(11), it.longOrNull(12), it.textOrNull(13),
+            it.getLong(11), it.longOrNull(12), it.textOrNull(13), it.getLong(14) != 0L,
         )
     }
 
@@ -548,6 +626,7 @@ class Repository(private val dbProvider: () -> Db) {
         SELECT COUNT(*) FROM recurring_transactions
         WHERE next_due_on IS NOT NULL AND next_due_on <= ?
           AND (remaining IS NULL OR remaining > 0)
+          AND NOT suspended
         """,
         today.toString(),
     )
@@ -604,6 +683,8 @@ class Repository(private val dbProvider: () -> Db) {
     fun skipDue(id: Long) {
         val schedule = schedule(id) ?: throw ValidationException("Ta transakcja cykliczna już nie istnieje.")
         if (schedule.nextDueOn == null) throw ValidationException("Ta transakcja cykliczna nie ma terminu.")
+        val suspended = db.long("SELECT suspended FROM recurring_transactions WHERE id = ?", id) != 0L
+        if (suspended) throw ValidationException("Ta transakcja cykliczna jest zawieszona.")
         val remaining = db.one("SELECT remaining FROM recurring_transactions WHERE id = ?", id) { it.longOrNull(0) }
         if (remaining == 0L) throw ValidationException("Licznik tej transakcji cyklicznej doszedł już do zera.")
         db.operation {
@@ -611,9 +692,17 @@ class Repository(private val dbProvider: () -> Db) {
         }
     }
 
+    /** Zawiesza albo wznawia transakcję; termin zostaje taki, jaki był. */
+    fun setSuspended(id: Long, suspended: Boolean) {
+        db.operation { db.exec("UPDATE recurring_transactions SET suspended = ? WHERE id = ?", suspended, id) }
+    }
+
     // ---------------------------------------------------------------- raport
 
-    /** Przychody i wydatki portfeli jednej waluty z miesiąca, z podziałem na kategorie i budżetami. */
+    /**
+     * Przychody i wydatki portfeli jednej waluty z miesiąca, z podziałem na kategorie
+     * i budżetami. Transakcje pożyczek się nie liczą.
+     */
     fun report(currency: String, month: YearMonth): Report {
         val start = month.atDay(1).toString()
         val end = month.plusMonths(1).atDay(1).toString()
@@ -628,7 +717,7 @@ class Repository(private val dbProvider: () -> Db) {
             JOIN transactions t ON t.id = p.transaction_id
             JOIN wallets w ON w.id = t.wallet_id
             LEFT JOIN categories c ON c.id = p.category_id
-            WHERE w.currency = ? AND t.occurred_on >= ? AND t.occurred_on < ?
+            WHERE w.currency = ? AND t.occurred_on >= ? AND t.occurred_on < ? AND $NOT_LOAN
             GROUP BY t.kind, p.category_id
             """,
             currency, start, end,
@@ -657,6 +746,10 @@ class Repository(private val dbProvider: () -> Db) {
         const val MAX_TEXT_LENGTH = 200
         const val MAX_TAG_LENGTH = 50
         const val NO_CATEGORY_NAME = "Bez kategorii"
+
+        /** Pożyczki, jak przelewy, nie są przychodem ani wydatkiem w raportach. */
+        const val NOT_LOAN =
+            "t.id NOT IN (SELECT transaction_id FROM loan_items WHERE transaction_id IS NOT NULL)"
 
         private val WHITESPACE = Regex("\\s+")
         private fun cleanTag(name: String) = name.replace(WHITESPACE, " ").trim()

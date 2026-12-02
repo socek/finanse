@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.socek.finanse.data.EXPENSE
+import io.github.socek.finanse.data.Loans
 import io.github.socek.finanse.data.Repository
 import io.github.socek.finanse.data.Storage
 import io.github.socek.finanse.data.ValidationException
@@ -26,6 +27,9 @@ sealed interface Screen {
         val copyOf: Long? = null,
     ) : Screen
     data class Transfer(val id: Long? = null, val fromId: Long? = null) : Screen
+    data class Loan(val id: Long) : Screen
+    data class LoanEdit(val id: Long? = null, val walletId: Long? = null) : Screen
+    data class LoanItem(val loanId: Long, val role: String, val itemId: Long? = null) : Screen
     data object Categories : Screen
     data object Database : Screen
 }
@@ -34,12 +38,14 @@ enum class Tab(val label: String) {
     Wallets("Portfele"),
     Entries("Operacje"),
     Recurring("Cykliczne"),
+    Loans("Pożyczki"),
     Report("Raport"),
 }
 
 /** Stan całej aplikacji: nawigacja, wspólne filtry i licznik zmian danych. */
 class AppState(val storage: Storage) {
     val repo: Repository get() = storage.repository
+    val loans: Loans get() = storage.loans
 
     /** Zwiększany po każdym zapisie; ekrany wczytują dane ponownie, gdy się zmieni. */
     var version by mutableIntStateOf(0)

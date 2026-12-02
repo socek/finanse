@@ -9,23 +9,33 @@ plik bazy można przenosić między telefonem a komputerem w obie strony.
 
 - portfele z saldami, sumy według walut, portfele z VAT
 - lista operacji według dni z wybranych portfeli, z przełączaniem miesięcy i szukaniem
-  po opisie, produktach i tagach
+  po opisie, produktach i tagach; przytrzymanie zaznacza operacje (przytrzymanie dnia
+  zaznacza cały dzień), a pasek na dole pokazuje ich sumę według walut; zaznaczone
+  operacje można usunąć naraz
 - transakcje z wieloma produktami: kategoria, ilość, cena, wartość, stawka VAT, tagi,
   podpowiedzi nazw z historii; duplikowanie transakcji
 - przelewy między portfelami, także w różnych walutach
 - płatności cykliczne: termin, wyróżnienie zaległych i zbliżających się, płatność
-  jednym przyciskiem i pomijanie terminu; licznik zaległych na pasku nawigacji
+  jednym przyciskiem, pomijanie terminu, zawieszanie i wznawianie; suma wydatków
+  i przychodów pod listą; licznik zaległych na pasku nawigacji
+- pożyczki udzielone i zaciągnięte, złożone z pozycji: pożyczeń i spłat, z tym, ile zostało
+  po każdej z nich; „Pożycz więcej” i „Spłać” (całość albo 25, 50, 75%), w portfelu albo
+  poza portfelami; łączenie istniejących transakcji z pożyczką i odłączanie
 - raport miesięczny w wybranej walucie: przychody, wydatki, bilans, podział na kategorie
-  i paski budżetów
-- kategorie: dodawanie, zmiana nazwy, usuwanie nieużywanych
+  i paski budżetów, bez transakcji pożyczek; przytrzymanie kwoty kopiuje samą liczbę,
+  np. `1234,56`
+- kategorie: dodawanie, nazwa i miesięczne budżety w każdej walucie zapisywane razem,
+  suma budżetów, usuwanie nieużywanych
 - zapis kopii bazy do pliku i wczytanie bazy z pliku, np. z komputera, a także kopia
   przy każdym uruchomieniu i przed każdym przywróceniem
 
 Zmiany zapisują się w historii zmian tak samo jak na komputerze, więc widać je potem
 w oknie historii aplikacji na komputer.
 
-Szablony płatności cyklicznych, budżety, reguły i import wyciągów z CSV ustawia się na
-komputerze. Telefon korzysta z nich po przeniesieniu bazy.
+Szablony płatności cyklicznych, reguły i import wyciągów z CSV ustawia się na komputerze.
+Telefon korzysta z nich po przeniesieniu bazy. Kopie na Google Drive wysyła aplikacja na
+komputer. W telefonie kopię zapisuje się na Dysku przez *Zapisz kopię bazy do pliku*:
+wystarczy wybrać Dysk Google w oknie zapisu.
 
 ## Instalacja
 

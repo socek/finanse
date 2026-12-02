@@ -1,9 +1,11 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package io.github.socek.finanse.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -30,17 +34,25 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import io.github.socek.finanse.data.Entry
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.socek.finanse.data.EXPENSE
@@ -61,18 +73,54 @@ fun EntriesScreen(app: AppState) {
     var addMenu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(app.search.isNotEmpty()) }
     val defaultWallet = selected.singleOrNull()
+    val scope = rememberCoroutineScope()
+
+    // Zaznaczone operacje, np. "tx-12" i "tr-3"; zaznaczenie znika po zmianie listy.
+    var marked by remember(list) { mutableStateOf(emptySet<String>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val allEntries = list?.days.orEmpty().flatMap { it.entries }
+    val markedEntries = allEntries.filter { entryKey(it) in marked }
+    fun toggle(entry: Entry) {
+        val key = entryKey(entry)
+        marked = if (key in marked) marked - key else marked + key
+    }
+    BackHandler(enabled = marked.isNotEmpty()) { marked = emptySet() }
 
     Scaffold(
         topBar = {
-            MainTopBar(app, "Operacje") {
-                IconButton(onClick = {
-                    searching = !searching
-                    if (!searching) app.search = ""
-                }) { Icon(if (searching) Icons.Filled.Clear else Icons.Filled.Search, contentDescription = "Szukaj") }
+            if (marked.isEmpty()) {
+                MainTopBar(app, "Operacje") {
+                    IconButton(onClick = {
+                        searching = !searching
+                        if (!searching) app.search = ""
+                    }) { Icon(if (searching) Icons.Filled.Clear else Icons.Filled.Search, contentDescription = "Szukaj") }
+                }
+            } else {
+                TopAppBar(
+                    title = { Text("Zaznaczone: ${marked.size}") },
+                    navigationIcon = {
+                        IconButton(onClick = { marked = emptySet() }) { Icon(Icons.Filled.Close, contentDescription = "Odznacz") }
+                    },
+                    actions = {
+                        IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, contentDescription = "Usuń zaznaczone") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                )
+            }
+        },
+        bottomBar = {
+            if (markedEntries.isNotEmpty()) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Text(
+                        "Suma: " + signedTotals(selectionTotals(markedEntries, shownIds.toSet())),
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    )
+                }
             }
         },
         floatingActionButton = {
-            if (!wallets.isNullOrEmpty()) {
+            if (!wallets.isNullOrEmpty() && marked.isEmpty()) {
                 Box {
                     FloatingActionButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, contentDescription = "Dodaj") }
                     DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
@@ -145,6 +193,11 @@ fun EntriesScreen(app: AppState) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {},
+                                        // Przytrzymanie dnia zaznacza wszystkie jego operacje.
+                                        onLongClick = { marked = marked + day.entries.map { entryKey(it) } },
+                                    )
                                     .background(MaterialTheme.colorScheme.surfaceContainer)
                                     .padding(horizontal = 16.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -154,17 +207,52 @@ fun EntriesScreen(app: AppState) {
                             }
                         }
                         items(day.entries, key = { entry -> (if (entry is TransferEntry) "tr-" else "tx-") + entry.id }) { entry ->
+                            val isMarked = entryKey(entry) in marked
+                            val modifier = Modifier
+                                .combinedClickable(
+                                    onClick = {
+                                        when {
+                                            marked.isNotEmpty() -> toggle(entry)
+                                            entry is TransactionEntry -> app.open(Screen.Transaction(id = entry.id))
+                                            else -> app.open(Screen.Transfer(id = entry.id))
+                                        }
+                                    },
+                                    onLongClick = { toggle(entry) },
+                                )
+                                .background(if (isMarked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                             when (entry) {
-                                is TransactionEntry -> TransactionItem(entry, showWallet = shownIds.size > 1) {
-                                    app.open(Screen.Transaction(id = entry.id))
-                                }
-                                is TransferEntry -> TransferItem(entry) { app.open(Screen.Transfer(id = entry.id)) }
+                                is TransactionEntry -> TransactionItem(entry, showWallet = shownIds.size > 1, modifier)
+                                is TransferEntry -> TransferItem(entry, modifier)
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        val count = markedEntries.size
+        ConfirmDialog(
+            title = "Usunąć zaznaczone operacje?",
+            text = "Zaznaczone operacje znikną razem z produktami: $count.",
+            confirm = "Usuń",
+            onConfirm = {
+                val transactions = markedEntries.filterIsInstance<TransactionEntry>().map { it.id }
+                val transfers = markedEntries.filterIsInstance<TransferEntry>().map { it.id }
+                scope.launch {
+                    val errors = attempt { app.repo.deleteEntries(transactions, transfers) }
+                    if (errors.isEmpty()) {
+                        marked = emptySet()
+                        app.changed()
+                        app.message = "Usunięto operacje: $count."
+                    } else {
+                        app.message = errors.joinToString("\n")
+                    }
+                }
+            },
+            onDismiss = { confirmDelete = false },
+        )
     }
 }
 
@@ -183,13 +271,14 @@ private fun Totals(income: Map<String, Long>, expense: Map<String, Long>, modifi
 }
 
 @Composable
-private fun TransactionItem(entry: TransactionEntry, showWallet: Boolean, onClick: () -> Unit) {
+private fun TransactionItem(entry: TransactionEntry, showWallet: Boolean, modifier: Modifier) {
     val details = buildList {
         if (showWallet) add(entry.walletName)
         val products = entry.products.map { it.name }.filter { it != entry.description }
         if (products.isNotEmpty()) add(products.joinToString(", "))
         val categories = entry.products.mapNotNull { it.categoryName }.distinct()
         if (categories.isNotEmpty()) add(categories.joinToString(", "))
+        entry.loanPerson?.let { add("pożyczka: $it") }
     }
     ListItem(
         headlineContent = { Text(entry.description, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -204,12 +293,13 @@ private fun TransactionItem(entry: TransactionEntry, showWallet: Boolean, onClic
             }
         },
         trailingContent = { AmountText(entry.totalCents, entry.currency, entry.kind) },
-        modifier = Modifier.clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = modifier,
     )
 }
 
 @Composable
-private fun TransferItem(entry: TransferEntry, onClick: () -> Unit) {
+private fun TransferItem(entry: TransferEntry, modifier: Modifier) {
     val amount = if (entry.fromCurrency == entry.toCurrency) {
         Money.format(entry.amountFromCents, entry.fromCurrency)
     } else {
@@ -219,6 +309,39 @@ private fun TransferItem(entry: TransferEntry, onClick: () -> Unit) {
         headlineContent = { Text(entry.description, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text("Przelew: ${entry.fromName} → ${entry.toName}") },
         trailingContent = { Text(amount, style = MaterialTheme.typography.bodyLarge) },
-        modifier = Modifier.clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = modifier,
     )
+}
+
+private fun entryKey(entry: Entry): String = (if (entry is TransferEntry) "tr-" else "tx-") + entry.id
+
+/**
+ * Suma zaznaczonych operacji według walut, ze znakiem jak na listach: wydatek na minus,
+ * przelew na minus z portfela źródłowego i na plus w docelowym, jeśli są na liście.
+ */
+private fun selectionTotals(entries: List<Entry>, walletIds: Set<Long>): Map<String, Long> {
+    val totals = mutableMapOf<String, Long>()
+    fun add(currency: String, cents: Long) {
+        totals[currency] = (totals[currency] ?: 0L) + cents
+    }
+    for (entry in entries) {
+        when (entry) {
+            is TransactionEntry -> add(entry.currency, if (entry.kind == INCOME) entry.totalCents else -entry.totalCents)
+            is TransferEntry -> {
+                if (entry.fromId in walletIds) add(entry.fromCurrency, -entry.amountFromCents)
+                if (entry.toId in walletIds) add(entry.toCurrency, entry.amountToCents)
+            }
+        }
+    }
+    return totals
+}
+
+/** Sumy ze znakiem, np. "−12,00 PLN, +5,00 EUR". */
+private fun signedTotals(totals: Map<String, Long>): String {
+    if (totals.isEmpty()) return "0,00"
+    return totals.toSortedMap().entries.joinToString(", ") { (currency, cents) ->
+        val sign = if (cents < 0) "−" else if (cents > 0) "+" else ""
+        sign + Money.format(Math.abs(cents), currency)
+    }
 }
