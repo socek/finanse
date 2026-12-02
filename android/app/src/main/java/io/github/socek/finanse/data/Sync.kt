@@ -146,13 +146,13 @@ class Sync(private val dbProvider: () -> Db, specJson: String) {
             if (change.remote || change.table !in spec) return@forEachIndexed
             val rowKey = change.table to change.rowId
             if (change.deleted) {
-                change.uid?.let { deletes[change.table to it] = arrayOf(position, change.changedAt) }
+                change.uid?.let { deletes[change.table to it] = arrayOf<Any>(position, change.changedAt) }
                 generation[rowKey] = (generation[rowKey] ?: 0) + 1
                 return@forEachIndexed
             }
             val key = Triple(change.table, change.rowId, generation[rowKey] ?: 0)
             val existing = upserts[key]
-            if (existing != null) existing[1] = change.changedAt else upserts[key] = arrayOf(position, change.changedAt)
+            if (existing != null) existing[1] = change.changedAt else upserts[key] = arrayOf<Any>(position, change.changedAt)
         }
 
         val ops = mutableListOf<Pair<Int, JSONObject>>()
