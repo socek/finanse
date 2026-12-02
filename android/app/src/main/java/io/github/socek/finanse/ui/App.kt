@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -85,6 +86,7 @@ fun App(app: AppState) {
                 is Screen.Loan -> LoanScreen(app, screen)
                 is Screen.LoanEdit -> LoanEditScreen(app, screen)
                 is Screen.LoanItem -> LoanItemScreen(app, screen)
+                is Screen.PriceHistory -> PriceHistoryScreen(app, screen)
                 Screen.Categories -> CategoriesScreen(app)
                 Screen.Database -> DatabaseScreen(app)
             }
@@ -102,6 +104,7 @@ fun App(app: AppState) {
 private fun Tab.icon(): ImageVector = when (this) {
     Tab.Wallets -> Icons.Filled.AccountBalanceWallet
     Tab.Entries -> Icons.Filled.Receipt
+    Tab.Products -> Icons.Filled.ShoppingCart
     Tab.Recurring -> Icons.Filled.EventRepeat
     Tab.Loans -> Icons.Filled.People
     Tab.Report -> Icons.Filled.PieChart
@@ -125,6 +128,8 @@ private fun HomeScreen(app: AppState) {
                             }
                         },
                         label = { Text(tab.label, maxLines = 1) },
+                        // Przy sześciu zakładkach podpis ma tylko wybrana, żeby się nie ściskały.
+                        alwaysShowLabel = false,
                     )
                 }
             }
@@ -134,6 +139,7 @@ private fun HomeScreen(app: AppState) {
             when (app.tab) {
                 Tab.Wallets -> WalletsScreen(app)
                 Tab.Entries -> EntriesScreen(app)
+                Tab.Products -> ProductsScreen(app)
                 Tab.Recurring -> RecurringScreen(app)
                 Tab.Loans -> LoansScreen(app)
                 Tab.Report -> ReportScreen(app)

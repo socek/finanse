@@ -181,3 +181,69 @@ data class DatabaseInfo(
     val wallets: Long,
     val transactions: Long,
 )
+
+/** Produkt na liście produktów, z transakcją, do której należy. */
+data class ProductEntry(
+    val id: Long,
+    val transactionId: Long,
+    val name: String,
+    val categoryId: Long?,
+    val categoryName: String?,
+    val quantityE5: Long,
+    val unitPriceE5: Long,
+    val totalCents: Long,
+    val vatRate: Int?,
+    val vatCents: Long,
+    val kind: String,
+    val date: String,
+    val description: String,
+    val walletName: String,
+    val currency: String,
+    val walletType: String,
+)
+
+data class ProductDay(
+    val date: String,
+    val products: List<ProductEntry>,
+    val income: Map<String, Long>,
+    val expense: Map<String, Long>,
+)
+
+data class ProductList(
+    val days: List<ProductDay>,
+    val income: Map<String, Long>,
+    val expense: Map<String, Long>,
+)
+
+data class PricePurchase(
+    val transactionId: Long,
+    val date: String,
+    val shop: String,
+    val walletName: String,
+    val quantityE5: Long,
+    val unitPriceE5: Long,
+    val totalE5: Long,
+)
+
+data class ShopPrice(
+    val shop: String,
+    val count: Int,
+    val minE5: Long,
+    val averageE5: Long,
+    val lastE5: Long,
+    val lastOn: String,
+)
+
+/** Historia ceny produktu w jednej walucie, jak price_history.py na komputerze. */
+data class PriceHistory(
+    val currency: String,
+    val purchases: List<PricePurchase>,
+    val averageE5: Long,
+    val changePercent: Double?,
+    val shops: List<ShopPrice>,
+) {
+    val first: PricePurchase get() = purchases.first()
+    val last: PricePurchase get() = purchases.last()
+    val cheapest: PricePurchase get() = purchases.minBy { it.unitPriceE5 }
+    val dearest: PricePurchase get() = purchases.maxBy { it.unitPriceE5 }
+}

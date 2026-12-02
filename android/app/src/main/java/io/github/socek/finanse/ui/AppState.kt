@@ -30,6 +30,7 @@ sealed interface Screen {
     data class Loan(val id: Long) : Screen
     data class LoanEdit(val id: Long? = null, val walletId: Long? = null) : Screen
     data class LoanItem(val loanId: Long, val role: String, val itemId: Long? = null) : Screen
+    data class PriceHistory(val name: String) : Screen
     data object Categories : Screen
     data object Database : Screen
 }
@@ -37,6 +38,7 @@ sealed interface Screen {
 enum class Tab(val label: String) {
     Wallets("Portfele"),
     Entries("Operacje"),
+    Products("Produkty"),
     Recurring("Cykliczne"),
     Loans("Pożyczki"),
     Report("Raport"),
@@ -79,6 +81,9 @@ class AppState(val storage: Storage) {
     var walletFilter by mutableStateOf<Set<Long>>(emptySet())
     var month by mutableStateOf(YearMonth.now())
     var search by mutableStateOf("")
+
+    /** Kategoria na liście produktów: null to wszystkie, 0 to produkty bez kategorii. */
+    var productCategory by mutableStateOf<Long?>(null)
     var reportCurrency by mutableStateOf<String?>(null)
 
     var message by mutableStateOf<String?>(null)

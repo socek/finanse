@@ -343,6 +343,95 @@ class Repository(private val dbProvider: () -> Db) {
         return EntryList(days, income, expense)
     }
 
+    // ---------------------------------------------------------------- produkty
+
+    /**
+     * Produkty z okresu, od najnowszych, pogrupowane po dniach, jak load_products na
+     * komputerze. Tekst szuka w nazwie produktu; `categoryId` = 0 to produkty bez kategorii.
+     */
+    fun products(walletIds: Collection<Long>, from: String, to: String, text: String, categoryId: Long?): ProductList {
+        if (walletIds.isEmpty()) return ProductList(emptyList(), emptyMap(), emptyMap())
+        val marks = walletIds.joinToString(",") { "?" }
+        val needle = text.trim().lowercase()
+        val products = db.query(
+            """
+            SELECT p.id, p.transaction_id, p.name, p.category_id, c.name, p.quantity_e5,
+                   p.unit_price_e5, p.total_cents, p.vat_rate, p.vat_cents,
+                   t.kind, t.occurred_on, t.description, w.name, w.currency, w.wallet_type
+            FROM products p
+            JOIN transactions t ON t.id = p.transaction_id
+            JOIN wallets w ON w.id = t.wallet_id
+            LEFT JOIN categories c ON c.id = p.category_id
+            WHERE t.wallet_id IN ($marks) AND t.occurred_on >= ? AND t.occurred_on <= ?
+            ORDER BY t.occurred_on DESC, t.created_at DESC, t.id DESC, p.position
+            """,
+            *walletIds.toTypedArray(), from, to,
+        ) {
+            ProductEntry(
+                it.getLong(0), it.getLong(1), it.getText(2), it.longOrNull(3), it.textOrNull(4), it.getLong(5),
+                it.getLong(6), it.getLong(7), it.intOrNull(8), it.getLong(9), it.getText(10), it.getText(11),
+                it.getText(12), it.getText(13), it.getText(14), it.getText(15),
+            )
+        }.filter { product ->
+            (needle.isEmpty() || needle in product.name.lowercase()) &&
+                (categoryId == null || (product.categoryId ?: 0L) == categoryId)
+        }
+        val income = mutableMapOf<String, Long>()
+        val expense = mutableMapOf<String, Long>()
+        val days = products.groupBy { it.date }.map { (date, list) ->
+            val dayIncome = mutableMapOf<String, Long>()
+            val dayExpense = mutableMapOf<String, Long>()
+            for (product in list) {
+                val (day, total) = if (product.kind == INCOME) dayIncome to income else dayExpense to expense
+                addTo(day, product.currency, product.totalCents)
+                addTo(total, product.currency, product.totalCents)
+            }
+            ProductDay(date, list, dayIncome, dayExpense)
+        }
+        return ProductList(days, income, expense)
+    }
+
+    /**
+     * Zakupy produktu o tej nazwie (bez wielkości liter i nadmiarowych spacji) we wszystkich
+     * wydatkach, osobno dla każdej waluty, od najczęstszej. Sklep to opis transakcji.
+     */
+    fun priceHistory(name: String): List<PriceHistory> {
+        val wanted = normalizeName(name)
+        val byCurrency = LinkedHashMap<String, MutableList<PricePurchase>>()
+        db.query(
+            """
+            SELECT p.name, p.transaction_id, t.occurred_on, t.description, w.name, w.currency,
+                   p.quantity_e5, p.unit_price_e5, p.total_e5
+            FROM products p
+            JOIN transactions t ON t.id = p.transaction_id
+            JOIN wallets w ON w.id = t.wallet_id
+            WHERE t.kind = 'expense'
+            ORDER BY t.occurred_on, t.created_at, t.id, p.position
+            """,
+        ) {
+            if (normalizeName(it.getText(0)) == wanted) {
+                byCurrency.getOrPut(it.getText(5)) { mutableListOf() }.add(
+                    PricePurchase(it.getLong(1), it.getText(2), it.getText(3), it.getText(4), it.getLong(6), it.getLong(7), it.getLong(8)),
+                )
+            }
+        }
+        return byCurrency.entries
+            .sortedWith(compareBy<Map.Entry<String, MutableList<PricePurchase>>> { -it.value.size }.thenBy { it.key })
+            .map { (currency, purchases) ->
+                val first = purchases.first().unitPriceE5
+                val shops = purchases.groupBy { it.shop }.map { (shop, items) ->
+                    ShopPrice(shop, items.size, items.minOf { it.unitPriceE5 }, averageE5(items), items.last().unitPriceE5, items.last().date)
+                }.sortedWith(compareBy<ShopPrice> { it.averageE5 }.thenBy { it.shop.lowercase() })
+                PriceHistory(
+                    currency = currency,
+                    purchases = purchases,
+                    averageE5 = averageE5(purchases),
+                    changePercent = if (first != 0L) (purchases.last().unitPriceE5 - first) * 100.0 / first else null,
+                    shops = shops,
+                )
+            }
+    }
+
     // ---------------------------------------------------------------- transakcje
 
     /** Zwraca (produkty do zapisu, błędy). Puste wiersze pomija. */
@@ -759,6 +848,16 @@ class Repository(private val dbProvider: () -> Db) {
             'ą' to "a~", 'ć' to "c~", 'ę' to "e~", 'ł' to "l~", 'ń' to "n~",
             'ó' to "o~", 'ś' to "s~", 'ź' to "z~", 'ż' to "z~~",
         )
+
+        fun normalizeName(name: String): String = name.replace(WHITESPACE, " ").trim().lowercase()
+
+        /** Średnia cena za jednostkę: suma wartości przez sumę ilości, zaokrąglona. */
+        fun averageE5(purchases: List<PricePurchase>): Long {
+            val quantity = purchases.sumOf { it.quantityE5 }
+            if (quantity == 0L) return 0
+            val total = java.math.BigInteger.valueOf(purchases.sumOf { it.totalE5 }) * java.math.BigInteger.valueOf(Money.PRECISE_UNIT)
+            return java.math.BigDecimal(total).divide(java.math.BigDecimal(quantity), 0, java.math.RoundingMode.HALF_EVEN).toLong()
+        }
 
         /** Kolejność alfabetyczna z polskimi literami, bez względu na wielkość liter. */
         fun polishSortKey(name: String): String = buildString {

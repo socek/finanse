@@ -12,6 +12,9 @@ plik bazy można przenosić między telefonem a komputerem w obie strony.
   po opisie, produktach i tagach; przytrzymanie zaznacza operacje (przytrzymanie dnia
   zaznacza cały dzień), a pasek na dole pokazuje ich sumę według walut; zaznaczone
   operacje można usunąć naraz
+- produkty: same pozycje rachunków według dni, z filtrem portfeli, kategorii i nazwy,
+  sumą zaznaczonych i historią ceny produktu (średnio, najtaniej, najdrożej, zmiana
+  od pierwszego zakupu, porównanie sklepów)
 - transakcje z wieloma produktami: kategoria, ilość, cena, wartość, stawka VAT, tagi,
   podpowiedzi nazw z historii; duplikowanie transakcji
 - przelewy między portfelami, także w różnych walutach

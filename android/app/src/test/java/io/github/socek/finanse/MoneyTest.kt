@@ -6,6 +6,7 @@ import io.github.socek.finanse.data.INCOME
 import io.github.socek.finanse.data.LENT
 import io.github.socek.finanse.data.Loans
 import io.github.socek.finanse.data.Money
+import io.github.socek.finanse.data.PricePurchase
 import io.github.socek.finanse.data.PRINCIPAL
 import io.github.socek.finanse.data.REPAYMENT
 import io.github.socek.finanse.data.Repository
@@ -72,5 +73,13 @@ class MoneyTest {
         assertEquals(REPAYMENT, Loans.roleOf(BORROWED, EXPENSE))
         assertEquals(EXPENSE, Loans.kindOf(BORROWED, REPAYMENT))
         assertEquals("Pożyczka od Jan", Loans.defaultDescription(BORROWED, "Jan", PRINCIPAL))
+    }
+
+    @Test
+    fun averagesPricesLikeDesktop() {
+        fun purchase(quantity: Long, total: Long) = PricePurchase(1, "2026-12-01", "Sklep", "Konto", quantity, 0, total)
+        assertEquals(216667L, Repository.averageE5(listOf(purchase(100000, 250000), purchase(200000, 400000))))
+        assertEquals(0L, Repository.averageE5(emptyList()))
+        assertEquals("masło extra", Repository.normalizeName("  Masło   EXTRA "))
     }
 }
