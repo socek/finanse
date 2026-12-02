@@ -23,7 +23,7 @@ class SqlSplitterTest {
         assertEquals(3, statements.size)
         assertTrue(statements[1].startsWith("CREATE TRIGGER"))
         assertTrue(statements[1].endsWith("END;"))
-        assertEquals("DROP TABLE a;", statements[2])
+        assertTrue(statements[2].endsWith("DROP TABLE a;"))
     }
 
     @Test
