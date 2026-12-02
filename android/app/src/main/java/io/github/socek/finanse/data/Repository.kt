@@ -636,7 +636,7 @@ class Repository(private val dbProvider: () -> Db) {
 
         fun amounts(kind: String, withBudgets: Boolean): List<CategoryAmount> {
             val spent = rows.filter { it.kind == kind && it.cents != 0L }
-                .map { CategoryAmount(it.categoryId, it.name ?: NO_CATEGORY_NAME, it.cents, if (withBudgets) budgets[it.categoryId] else null) }
+                .map { CategoryAmount(it.categoryId, it.name ?: NO_CATEGORY_NAME, it.cents, if (withBudgets) it.categoryId?.let { id -> budgets[id] } else null) }
             // Kategoria z budżetem pokazuje się także wtedy, gdy w miesiącu nic na nią nie wydano.
             val unused = if (!withBudgets) emptyList() else {
                 val names = categories().associate { it.id to it.name }
