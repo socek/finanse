@@ -343,6 +343,77 @@ class Repository(private val dbProvider: () -> Db) {
         return EntryList(days, income, expense)
     }
 
+    // ---------------------------------------------------------------- płatności z powiadomień
+
+    /**
+     * Transakcja do wypełnienia z płatności z powiadomienia. Portfel: zapamiętany dla tej
+     * aplikacji, inaczej pierwszy w tej walucie. Kategoria, nazwa produktu i tagi: z reguły
+     * importu pasującej do sklepu (jak przy imporcie wyciągu na komputerze), a bez niej
+     * z ostatniej transakcji o tym samym opisie.
+     */
+    fun notificationDraft(
+        merchant: String?, fallback: String, cents: Long, currency: String, kind: String,
+        date: String, preferredWallet: Long?,
+    ): TransactionDraft {
+        val wallets = wallets()
+        val wallet = wallets.firstOrNull { it.id == preferredWallet && it.currency == currency }
+            ?: wallets.firstOrNull { it.currency == currency }
+            ?: wallets.firstOrNull()
+        val description = (merchant ?: fallback).take(MAX_TEXT_LENGTH)
+        val key = io.github.socek.finanse.notifications.PaymentParser.normalize(description)
+
+        data class Rule(val pattern: String, val kind: String?, val categoryId: Long?, val productName: String?, val tags: String)
+        val rule = db.query(
+            "SELECT pattern, kind, category_id, product_name, tags FROM import_rules ORDER BY position, id",
+        ) { Rule(it.getText(0), it.textOrNull(1), it.longOrNull(2), it.textOrNull(3), it.getText(4)) }
+            .firstOrNull { (it.kind == null || it.kind == kind) && io.github.socek.finanse.notifications.PaymentParser.normalize(it.pattern) in key }
+
+        var categoryId = rule?.categoryId
+        var productName = rule?.productName
+        if (rule == null) {
+            val previous = db.query(
+                """
+                SELECT t.description, p.category_id, p.name
+                FROM transactions t JOIN products p ON p.transaction_id = t.id
+                WHERE t.kind = ?
+                ORDER BY t.occurred_on DESC, t.id DESC, p.position
+                LIMIT 500
+                """,
+                kind,
+            ) { Triple(it.getText(0), it.longOrNull(1), it.getText(2)) }
+                .firstOrNull { io.github.socek.finanse.notifications.PaymentParser.normalize(it.first) == key }
+            categoryId = previous?.second
+            productName = previous?.third
+        }
+        return TransactionDraft(
+            walletId = wallet?.id,
+            kind = kind,
+            date = date,
+            description = description,
+            rows = listOf(
+                ProductRow(name = (productName ?: description).take(MAX_TEXT_LENGTH), categoryId = categoryId, price = Money.formatInput(cents)),
+            ),
+            tags = rule?.tags.orEmpty(),
+        )
+    }
+
+    /** Transakcje z tą samą kwotą i rodzajem w ciągu dnia od daty, czyli możliwe duplikaty. */
+    fun similarTransactions(cents: Long, currency: String, kind: String, date: String): List<String> {
+        val day = LocalDate.parse(date)
+        return db.query(
+            """
+            SELECT t.description, t.occurred_on
+            FROM transactions t
+            JOIN wallets w ON w.id = t.wallet_id
+            JOIN products p ON p.transaction_id = t.id
+            WHERE w.currency = ? AND t.kind = ? AND t.occurred_on BETWEEN ? AND ?
+            GROUP BY t.id
+            HAVING SUM(p.total_cents) = ?
+            """,
+            currency, kind, day.minusDays(1).toString(), day.plusDays(1).toString(), cents,
+        ) { "${it.getText(0)} (${it.getText(1)})" }
+    }
+
     // ---------------------------------------------------------------- produkty
 
     /**

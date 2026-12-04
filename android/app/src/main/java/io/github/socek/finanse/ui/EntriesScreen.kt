@@ -24,6 +24,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -90,6 +93,16 @@ fun EntriesScreen(app: AppState) {
         topBar = {
             if (marked.isEmpty()) {
                 MainTopBar(app, "Operacje") {
+                    val payments = pendingPayments()
+                    IconButton(onClick = { app.open(Screen.Inbox) }) {
+                        if (payments > 0) {
+                            BadgedBox(badge = { Badge { Text(payments.toString()) } }) {
+                                Icon(Icons.Filled.Notifications, contentDescription = "Płatności z powiadomień")
+                            }
+                        } else {
+                            Icon(Icons.Filled.Notifications, contentDescription = "Płatności z powiadomień")
+                        }
+                    }
                     IconButton(onClick = {
                         searching = !searching
                         if (!searching) app.search = ""

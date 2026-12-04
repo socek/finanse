@@ -51,6 +51,26 @@ APK jest podpisany kluczem z `app/debug.keystore`, takim samym przy każdym buil
 więc nowa wersja instaluje się jako aktualizacja i dane zostają. To klucz do użytku
 prywatnego. Przed publikacją w sklepie trzeba go wymienić na własny, trzymany w sekretach.
 
+## Płatności z powiadomień banków
+
+Aplikacja może zbierać powiadomienia o płatnościach z aplikacji ING (Moje ING), IKO
+i Revolut. Nic nie dodaje sama: płatności czekają w skrzynce (ikona dzwonka na zakładce
+„Operacje” albo ⋮ → *Płatności z powiadomień*). **Dodaj** otwiera formularz transakcji
+z kwotą, datą i sklepem. Portfel to ostatnio wybrany dla tej aplikacji i waluty, a kategoria
+i nazwa produktu pochodzą z reguł importu z komputera albo z ostatniej transakcji w tym sklepie.
+Przy tej samej kwocie zapisanej dzień wcześniej, tego samego dnia lub dzień później formularz
+ostrzega o możliwym duplikacie.
+
+Pierwsze uruchomienie: w skrzynce wybierz **Włącz dostęp do powiadomień** i włącz „Finanse”.
+Na Androidzie 13 i nowszym aplikacja spoza Sklepu Play musi najpierw dostać zgodę na
+„ustawienia z ograniczeniami”: *Informacje o aplikacji* → ⋮ → *Zezwól na ustawienia
+z ograniczeniami*.
+
+Zapisywane są tylko powiadomienia z kwotą z wybranych aplikacji, w osobnym pliku
+`inbox.db`, który nie synchronizuje się z komputerem. Treść odczytują ogólne reguły
+(`notifications/PaymentParser.kt`). Gdy jakiś format nie zostanie rozpoznany, wystarczy
+przykładowa treść powiadomienia, żeby dopisać regułę.
+
 ## Synchronizacja z komputerem
 
 Telefon i komputer wymieniają zmiany przez folder „Finanse – synchronizacja” na Dysku Google,

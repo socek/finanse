@@ -58,6 +58,12 @@ import io.github.socek.finanse.data.ProductRow
 import io.github.socek.finanse.data.TransactionDraft
 import io.github.socek.finanse.data.VAT_RATES
 import io.github.socek.finanse.data.Wallet
+import io.github.socek.finanse.notifications.Inbox
+import io.github.socek.finanse.notifications.InboxItem
+import io.github.socek.finanse.notifications.sourceName
+import androidx.compose.ui.platform.LocalContext
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +76,8 @@ private data class TransactionForm(
     val suggestions: List<ProductRow>,
     val loan: Loan? = null,
     val loans: List<Loan> = emptyList(),
+    val notification: InboxItem? = null,
+    val similar: List<String> = emptyList(),
 )
 
 @Composable
@@ -80,12 +88,22 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
     var confirmDelete by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
 
+    val inbox = Inbox.get(LocalContext.current)
     LaunchedEffect(Unit) {
         form = withContext(Dispatchers.IO) {
             val repo = app.repo
             val wallets = repo.wallets()
             val today = LocalDate.now().toString()
+            val notification = screen.notificationId?.let { inbox.item(it) }
+            val notificationDate = notification?.let {
+                Instant.ofEpochMilli(it.postedAt).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+            }
             val draft = when {
+                notification != null -> repo.notificationDraft(
+                    notification.merchant, notification.title.ifBlank { sourceName(notification.source) },
+                    notification.cents, notification.currency, notification.kind, notificationDate!!,
+                    inbox.walletFor(notification.source, notification.currency),
+                )
                 screen.id != null -> repo.transactionDraft(screen.id)
                 screen.recurringId != null -> repo.paymentDraft(screen.recurringId)
                 screen.copyOf != null -> repo.transactionDraft(screen.copyOf)?.copy(date = today)
@@ -102,12 +120,17 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 draft, wallets, repo.categories(), repo.productSuggestions(),
                 loan = screen.id?.let { app.loans.loanOfTransaction(it) },
                 loans = if (screen.id != null) app.loans.loans() else emptyList(),
+                notification = notification,
+                similar = notification?.let {
+                    repo.similarTransactions(it.cents, it.currency, it.kind, notificationDate!!)
+                }.orEmpty(),
             )
         }
     }
 
     val title = when {
         screen.recurringId != null -> "Płatność cykliczna"
+        screen.notificationId != null -> "Płatność z powiadomienia"
         screen.id != null -> "Edycja transakcji"
         form?.draft?.kind == INCOME -> "Nowy przychód"
         else -> "Nowy wydatek"
@@ -120,7 +143,13 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 when {
                     screen.id != null -> app.repo.updateTransaction(screen.id, current.draft)
                     screen.recurringId != null -> app.repo.payRecurring(screen.recurringId, current.draft)
-                    else -> app.repo.createTransaction(current.draft)
+                    else -> {
+                        val created = app.repo.createTransaction(current.draft)
+                        current.notification?.let { item ->
+                            inbox.markAdded(item.id, created)
+                            current.draft.walletId?.let { inbox.rememberWallet(item.source, item.currency, it) }
+                        }
+                    }
                 }
             }
             if (errors.isEmpty()) {
@@ -168,6 +197,7 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ErrorBox(errors)
+            current.notification?.let { item -> NotificationCard(item, current.similar) }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf(EXPENSE to "Wydatek", INCOME to "Przychód").forEachIndexed { index, (kind, label) ->
                     SegmentedButton(
@@ -259,6 +289,24 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
             },
             onDismiss = { confirmDelete = false },
         )
+    }
+}
+
+/** Treść powiadomienia, z którego powstaje transakcja, i podobne transakcje już zapisane. */
+@Composable
+private fun NotificationCard(item: InboxItem, similar: List<String>) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("${sourceName(item.source)}: ${item.title}", style = MaterialTheme.typography.labelLarge)
+            if (item.text.isNotBlank()) Text(item.text, style = MaterialTheme.typography.bodySmall)
+            if (similar.isNotEmpty()) {
+                Text(
+                    "Możliwy duplikat, ta sama kwota: " + similar.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
     }
 }
 

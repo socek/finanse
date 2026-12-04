@@ -25,12 +25,14 @@ sealed interface Screen {
         val walletId: Long? = null,
         val recurringId: Long? = null,
         val copyOf: Long? = null,
+        val notificationId: Long? = null,
     ) : Screen
     data class Transfer(val id: Long? = null, val fromId: Long? = null) : Screen
     data class Loan(val id: Long) : Screen
     data class LoanEdit(val id: Long? = null, val walletId: Long? = null) : Screen
     data class LoanItem(val loanId: Long, val role: String, val itemId: Long? = null) : Screen
     data class PriceHistory(val name: String) : Screen
+    data object Inbox : Screen
     data object Categories : Screen
     data object Database : Screen
 }

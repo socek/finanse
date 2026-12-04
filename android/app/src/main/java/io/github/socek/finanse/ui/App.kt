@@ -87,6 +87,7 @@ fun App(app: AppState) {
                 is Screen.LoanEdit -> LoanEditScreen(app, screen)
                 is Screen.LoanItem -> LoanItemScreen(app, screen)
                 is Screen.PriceHistory -> PriceHistoryScreen(app, screen)
+                Screen.Inbox -> InboxScreen(app)
                 Screen.Categories -> CategoriesScreen(app)
                 Screen.Database -> DatabaseScreen(app)
             }
@@ -113,6 +114,7 @@ private fun Tab.icon(): ImageVector = when (this) {
 @Composable
 private fun HomeScreen(app: AppState) {
     val due = rememberLoaded(app) { app.repo.countDue() } ?: 0L
+    val payments = pendingPayments()
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -121,8 +123,13 @@ private fun HomeScreen(app: AppState) {
                         selected = app.tab == tab,
                         onClick = { app.tab = tab },
                         icon = {
-                            if (tab == Tab.Recurring && due > 0) {
-                                BadgedBox(badge = { Badge { Text(due.toString()) } }) { Icon(tab.icon(), null) }
+                            val badge = when (tab) {
+                                Tab.Recurring -> due.toInt()
+                                Tab.Entries -> payments
+                                else -> 0
+                            }
+                            if (badge > 0) {
+                                BadgedBox(badge = { Badge { Text(badge.toString()) } }) { Icon(tab.icon(), null) }
                             } else {
                                 Icon(tab.icon(), null)
                             }
@@ -158,6 +165,10 @@ fun MainTopBar(app: AppState, title: String, actions: @Composable RowScope.() ->
             actions()
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Więcej") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Płatności z powiadomień") }, onClick = {
+                    menu = false
+                    app.open(Screen.Inbox)
+                })
                 DropdownMenuItem(text = { Text("Kategorie") }, onClick = {
                     menu = false
                     app.open(Screen.Categories)
