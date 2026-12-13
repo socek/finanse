@@ -353,6 +353,56 @@ def unlink_transaction(db, transaction_id):
         db.execute("DELETE FROM loan_items WHERE transaction_id = ?", (transaction_id,))
 
 
+def validate_person(person):
+    """Osoba lub instytucja nowej pożyczki bez zbędnych spacji; błąd, gdy jest pusta."""
+    errors = []
+    person, _ = _validate_text(errors, person, "")
+    if errors:
+        raise ValidationError(errors)
+    return person
+
+
+def set_transaction_loan(db, transaction_id, loan_id=None, new_person=None):
+    """Ustawia pożyczkę transakcji: istniejącą (`loan_id`), nową dla `new_person` albo żadną.
+
+    Nowa pożyczka ma rodzaj wynikający z transakcji (wydatek to pożyczka udzielona,
+    przychód to zaciągnięta), jej walutę i datę, a transakcja jest jej pierwszą pozycją.
+    Zmiana pożyczki i odłączenie są jedną operacją.
+    """
+    transaction = transaction_summary(db, transaction_id)
+    if transaction is None:
+        raise ValidationError("Transakcja nie istnieje.")
+    loan = None
+    if new_person is not None:
+        new_person = validate_person(new_person)
+    elif loan_id is not None:
+        loan = db.execute("SELECT * FROM loans WHERE id = ?", (loan_id,)).fetchone()
+        if loan is None:
+            raise ValidationError("Wybierz pożyczkę.")
+        if transaction["currency"] != loan["currency"]:
+            raise ValidationError(
+                f"Transakcja jest w {transaction['currency']}, a pożyczka w {loan['currency']}."
+            )
+    current = loan_of_transaction(db, transaction_id)
+    if loan is not None and current is not None and current["id"] == loan["id"]:
+        return loan["id"]
+    with db:
+        db.execute("DELETE FROM loan_items WHERE transaction_id = ?", (transaction_id,))
+        if new_person is not None:
+            direction = LENT if transaction["kind"] == "expense" else BORROWED
+            loan_id = db.execute(
+                "INSERT INTO loans (direction, person, description, currency, opened_on)"
+                " VALUES (?, ?, '', ?, ?)",
+                (direction, new_person, transaction["currency"], transaction["occurred_on"]),
+            ).lastrowid
+        if loan_id is not None:
+            db.execute(
+                "INSERT INTO loan_items (loan_id, transaction_id) VALUES (?, ?)",
+                (loan_id, transaction_id),
+            )
+    return loan_id
+
+
 def loan_of_transaction(db, transaction_id):
     return db.execute(
         "SELECT l.* FROM loans l JOIN loan_items li ON li.loan_id = l.id"

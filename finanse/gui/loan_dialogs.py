@@ -1,6 +1,6 @@
 """Formularze pożyczek: pożyczka, jej pozycje (pożyczenia i spłaty) i łączenie z transakcjami."""
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -8,21 +8,25 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
+    QMenu,
     QPushButton,
     QSlider,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..errors import ValidationError
 from ..loans import (
     BORROWED,
     LENT,
+    PRINCIPAL,
     REPAYMENT,
     ROLE_NAMES,
     add_loan_item,
     create_loan,
+    delete_loan_item,
     get_loan,
     get_loan_item,
     link_transaction,
@@ -34,12 +38,43 @@ from ..loans import (
     update_loan_item,
 )
 from ..money import format_money, format_money_input, parse_money
-from ..wallets import list_wallets
+from ..transactions import get_transaction
+from ..wallets import get_wallet, list_wallets
 from . import common
-from .dialogs import _buttons, _remove_minus, _SavingDialog
+from .dialogs import TransactionDialog, _buttons, _remove_minus, _SavingDialog
 
 RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 OUTSIDE_WALLETS = "Poza portfelami (bez transakcji)"
+NO_WALLET = "poza portfelami"
+I_DATE, I_ROLE, I_AMOUNT, I_BALANCE, I_WALLET, I_DESCRIPTION = range(6)
+
+
+def outstanding_text(cents, currency):
+    if cents == 0:
+        return "spłacona"
+    if cents < 0:
+        return f"nadpłata {format_money(-cents, currency)}"
+    return format_money(cents, currency)
+
+
+def make_table(headers, stretch):
+    """Tabela tylko do odczytu z zaznaczaniem wierszy, jedna kolumna się rozciąga."""
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.verticalHeader().hide()
+    table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+    table.setAlternatingRowColors(True)
+    common.multi_select(table)
+    header = table.horizontalHeader()
+    for column in range(len(headers)):
+        header.setSectionResizeMode(
+            column,
+            QHeaderView.ResizeMode.Stretch
+            if column == stretch
+            else QHeaderView.ResizeMode.ResizeToContents,
+        )
+    return table
 
 
 def loan_label(loan):
@@ -63,14 +98,19 @@ def _today_row(edit):
 
 
 class LoanDialog(_SavingDialog):
-    """Nowa pożyczka z pierwszą pozycją w portfelu albo poza nim; edycja zmienia tylko opis."""
+    """Nowa pożyczka z pierwszą pozycją w portfelu albo poza nim.
+
+    Istniejąca pożyczka otwiera się jako jej karta: dane do zmiany oraz cała historia
+    pozycji (pożyczenia i spłaty) z dodawaniem, edycją i usuwaniem. Pozycje zapisują się
+    od razu, a dane pożyczki przyciskiem Zapisz.
+    """
 
     def __init__(self, db, loan_id=None, wallet_id=None, parent=None):
         super().__init__(parent)
         self.db = db
         self.loan_id = loan_id
         loan = get_loan(db, loan_id) if loan_id else None
-        self.setWindowTitle("Edycja pożyczki" if loan else "Nowa pożyczka")
+        self.setWindowTitle(f"Pożyczka: {loan['person']}" if loan else "Nowa pożyczka")
 
         self.direction = QComboBox()
         self.direction.addItem("Pożyczam komuś (udzielona)", LENT)
@@ -119,9 +159,30 @@ class LoanDialog(_SavingDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
-        layout.addWidget(_buttons(self, "Zapisz", "save"))
+        self.panel = None
+        buttons = _buttons(self, "Zapisz", "save")
+        if loan:
+            self.summary = common.plain_label()
+            layout.addWidget(self.summary)
+            self.panel = LoanItemsPanel(db, loan_id)
+            self.panel.changed.connect(self._update_summary)
+            layout.addWidget(common.plain_label("Historia pożyczki"))
+            layout.addWidget(self.panel, 1)
+            buttons.buttons()[-1].setText("Zamknij")
+            self._update_summary()
+            self.resize(820, 620)
+        layout.addWidget(buttons)
         self.setMinimumWidth(480)
         self.person.setFocus()
+
+    def _update_summary(self):
+        loan = get_loan(self.db, self.loan_id)
+        currency = loan["currency"]
+        self.summary.setText(
+            f"Pożyczono {format_money(loan['principal_cents'], currency)}"
+            f" · spłacono {format_money(loan['repaid_cents'], currency)}"
+            f" · pozostało {outstanding_text(loan['outstanding_cents'], currency)}"
+        )
 
     def _update_currency(self):
         """Waluta wynika z portfela; wpisuje się ją tylko dla kwoty spoza portfeli."""
@@ -303,6 +364,167 @@ class LoanItemDialog(_SavingDialog):
             )
         else:
             update_loan_item(self.db, self.item_id, self.role, *values)
+
+
+class LoanItemsPanel(QWidget):
+    """Historia pożyczki: pozycje z saldem i działania na nich.
+
+    Każda zmiana zapisuje się od razu i wysyła `changed`.
+    """
+
+    changed = Signal()
+
+    def __init__(self, db, loan_id, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.loan_id = loan_id
+        self.items = make_table(
+            ["Data", "Pozycja", "Kwota", "Pozostało po", "Portfel", "Opis"], I_DESCRIPTION
+        )
+        self.items.itemSelectionChanged.connect(self._update_buttons)
+        self.items.itemDoubleClicked.connect(lambda *_: self.edit_item())
+        common.attach_row_menu(self.items, self._menu)
+
+        self.lend_button = QPushButton("Pożycz więcej…")
+        self.lend_button.setToolTip("Kolejna kwota pożyczona tej samej osobie, jako nowa pozycja.")
+        self.lend_button.setAutoDefault(False)
+        self.lend_button.clicked.connect(self.lend_more)
+        self.repay_button = QPushButton("Spłać…")
+        self.repay_button.setToolTip("Spłata całości lub części pożyczki.")
+        self.repay_button.setAutoDefault(False)
+        self.repay_button.clicked.connect(self.repay)
+        self.link_button = QPushButton("Połącz transakcje…")
+        self.link_button.setToolTip(
+            "Dodaje jako pozycje transakcje już zapisane w portfelach, np. z importu."
+        )
+        self.link_button.setAutoDefault(False)
+        self.link_button.clicked.connect(self.link)
+        self.edit_item_button = QPushButton("Edytuj pozycję")
+        self.edit_item_button.setToolTip(
+            "Pozycja z transakcją otwiera się jako transakcja z portfela."
+        )
+        self.edit_item_button.setAutoDefault(False)
+        self.edit_item_button.clicked.connect(self.edit_item)
+        self.delete_item_button = QPushButton("Usuń pozycję")
+        self.delete_item_button.setToolTip(
+            "Transakcja z portfela zostaje w nim, tylko przestaje należeć do pożyczki."
+        )
+        self.delete_item_button.setAutoDefault(False)
+        self.delete_item_button.clicked.connect(self.delete_items)
+        actions = QHBoxLayout()
+        for button in (self.lend_button, self.repay_button, self.link_button):
+            actions.addWidget(button)
+        actions.addStretch()
+        actions.addWidget(self.edit_item_button)
+        actions.addWidget(self.delete_item_button)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.items, 1)
+        layout.addLayout(actions)
+        self.refresh()
+
+    def refresh(self):
+        loan = get_loan(self.db, self.loan_id)
+        items = loan_items(self.db, self.loan_id)
+        self.items.setRowCount(len(items))
+        for row, item in enumerate(items):
+            principal = item["role"] == PRINCIPAL
+            amount = format_money(item["amount_cents"], loan["currency"])
+            cells = (
+                item["occurred_on"],
+                ROLE_NAMES[item["role"]],
+                f"{'+' if principal else '−'}{amount}",
+                outstanding_text(item["balance_cents"], loan["currency"]),
+                item["wallet_name"] or NO_WALLET,
+                item["description"],
+            )
+            for column, text in enumerate(cells):
+                cell = QTableWidgetItem(text)
+                if column in (I_AMOUNT, I_BALANCE):
+                    cell.setTextAlignment(RIGHT)
+                self.items.setItem(row, column, cell)
+            self.items.item(row, I_DATE).setData(Qt.ItemDataRole.UserRole, item["id"])
+            if item["wallet_name"] is None:
+                self.items.item(row, I_WALLET).setForeground(common.muted_text())
+        self._update_buttons()
+
+    def _update_buttons(self):
+        loan = get_loan(self.db, self.loan_id)
+        self.repay_button.setEnabled(loan is not None and loan["outstanding_cents"] > 0)
+        self.edit_item_button.setEnabled(self.selected_item_id() is not None)
+        self.delete_item_button.setEnabled(bool(self._selected_item_ids()))
+        self.delete_item_button.setText(self._delete_items_label())
+
+    def selected_item_id(self):
+        row = self.items.currentRow()
+        if row < 0 or self.items.item(row, I_DATE) is None:
+            return None
+        return self.items.item(row, I_DATE).data(Qt.ItemDataRole.UserRole)
+
+    def _selected_item_ids(self):
+        return [
+            self.items.item(row, I_DATE).data(Qt.ItemDataRole.UserRole)
+            for row in common.selected_rows(self.items)
+            if self.items.item(row, I_DATE)
+        ]
+
+    def _delete_items_label(self):
+        count = len(self._selected_item_ids())
+        return f"Usuń pozycje ({count})" if count > 1 else "Usuń pozycję"
+
+    def _menu(self):
+        menu = QMenu(self)
+        menu.addAction("Edytuj pozycję", self.edit_item)
+        menu.addAction(self._delete_items_label(), self.delete_items)
+        return menu
+
+    def _done(self):
+        self.refresh()
+        self.changed.emit()
+
+    def _add_item(self, role):
+        if LoanItemDialog(self.db, self.loan_id, role, parent=self).exec():
+            self._done()
+
+    def lend_more(self):
+        self._add_item(PRINCIPAL)
+
+    def repay(self):
+        self._add_item(REPAYMENT)
+
+    def edit_item(self):
+        item = get_loan_item(self.db, self.selected_item_id())
+        if item is None:
+            return
+        if item["transaction_id"] is None:
+            dialog = LoanItemDialog(self.db, item["loan_id"], item_id=item["id"], parent=self)
+        else:
+            wallet_id = get_transaction(self.db, item["transaction_id"])["wallet_id"]
+            dialog = TransactionDialog(
+                self.db, get_wallet(self.db, wallet_id), item["transaction_id"], parent=self
+            )
+        if dialog.exec():
+            self._done()
+
+    def delete_items(self):
+        ids = self._selected_item_ids()
+        if not ids:
+            return
+        items = [get_loan_item(self.db, item_id) for item_id in ids]
+        question = (
+            f"Usunąć zaznaczone pozycje ({len(ids)})?" if len(ids) > 1 else "Usunąć tę pozycję?"
+        )
+        if any(item["transaction_id"] is not None for item in items):
+            question += " Transakcje z portfeli zostaną w nich i wrócą do raportów."
+        if common.confirm(self, question):
+            for item_id in ids:
+                delete_loan_item(self.db, item_id)
+            self._done()
+
+    def link(self):
+        if LinkTransactionDialog(self.db, self.loan_id, parent=self).exec():
+            self._done()
 
 
 class LinkLoanDialog(_SavingDialog):

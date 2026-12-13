@@ -9,14 +9,14 @@ from finanse.errors import ValidationError
 from finanse.gui import common
 from finanse.gui.dialogs import TransactionDialog
 from finanse.gui.loan_dialogs import (
+    I_BALANCE,
+    I_WALLET,
     LinkLoanDialog,
     LinkTransactionDialog,
     LoanDialog,
     LoanItemDialog,
 )
 from finanse.gui.loans_tab import (
-    I_BALANCE,
-    I_WALLET,
     OUTSTANDING,
     PAY,
     PERSON,
@@ -43,6 +43,7 @@ from finanse.loans import (
     loan_of_transaction,
     loan_totals,
     repay_loan,
+    set_transaction_loan,
     transaction_summary,
     unlink_transaction,
     update_loan,
@@ -366,6 +367,7 @@ def test_edit_dialog_has_no_amount(db, errors):
     loan_id = create_loan(db, LENT, "Jan", "", "2026-11-01", "10", None, "PLN")
     dialog = LoanDialog(db, loan_id)
     assert not dialog.direction.isEnabled()
+    assert dialog.panel is not None
     assert dialog.wallet is None
     dialog.person.setText("Janek")
     dialog.accept()
@@ -439,12 +441,10 @@ def test_loans_tab_lists_loans_and_items(db, errors, monkeypatch):
     summary = tab.summary.text()
     assert money("Do oddania tobie: 100,00 PLN") in summary
     assert money("Do oddania przez ciebie: 50,00 PLN") in summary
-    assert tab.items.rowCount() == 0
     assert not tab.repay_button.isEnabled()
 
     tab.table.setCurrentCell(0, PERSON)
     assert tab.selected_id() == lent
-    assert tab.items.rowCount() == 1
 
     def exec_lending_50(dialog):
         dialog.amount.setText("50")
@@ -454,9 +454,9 @@ def test_loans_tab_lists_loans_and_items(db, errors, monkeypatch):
     monkeypatch.setattr(LoanItemDialog, "exec", exec_lending_50)
     tab.lend_more()
     assert tab.table.item(0, PRINCIPAL_AMOUNT).text() == money("150,00 PLN")
-    assert tab.items.rowCount() == 2
-    assert tab.items.item(1, I_BALANCE).text() == money("150,00 PLN")
-    assert tab.items.item(1, I_WALLET).text() == "Konto"
+    items = loan_items(db, lent)
+    assert [item["balance_cents"] for item in items] == [10000, 15000]
+    assert items[1]["wallet_name"] == "Konto"
 
     def exec_paying_half(dialog):
         dialog.set_share(50)
@@ -466,7 +466,7 @@ def test_loans_tab_lists_loans_and_items(db, errors, monkeypatch):
     monkeypatch.setattr(LoanItemDialog, "exec", exec_paying_half)
     tab.table.cellWidget(0, PAY).click()
     assert tab.table.item(0, OUTSTANDING).text() == money("75,00 PLN")
-    assert tab.items.rowCount() == 3
+    assert len(loan_items(db, lent)) == 3
 
     tab.table.selectAll()
     assert tab.selection_summary() == money("Zaznaczone: 2 · Pozostało: +25,00 PLN")
@@ -485,23 +485,56 @@ def test_loans_tab_edits_and_deletes_items(db, errors, monkeypatch):
     tab.hide_settled.setChecked(False)
     tab.table.setCurrentCell(0, PERSON)
 
+    dialog = LoanDialog(db, loan_id)
+    panel = dialog.panel
+    assert dialog.windowTitle() == "Pożyczka: Jan"
+    assert panel.items.rowCount() == 2
+    assert dialog.summary.text().endswith("pozostało spłacona")
+
     opened = []
     monkeypatch.setattr(TransactionDialog, "exec", lambda d: opened.append("transakcja") or 0)
     monkeypatch.setattr(LoanItemDialog, "exec", lambda d: opened.append("pozycja") or 0)
-    tab.items.setCurrentCell(0, 0)
-    tab.edit_item()
-    tab.items.setCurrentCell(1, 0)
-    tab.edit_item()
+    panel.items.setCurrentCell(0, 0)
+    panel.edit_item()
+    panel.items.setCurrentCell(1, 0)
+    panel.edit_item()
     assert opened == ["transakcja", "pozycja"]
 
-    tab.items.selectAll()
-    assert tab.delete_item_button.text() == "Usuń pozycje (2)"
-    tab.delete_items()
-    assert tab.items.rowCount() == 0
+    panel.items.selectAll()
+    assert panel.delete_item_button.text() == "Usuń pozycje (2)"
+    panel.delete_items()
+    assert panel.items.rowCount() == 0
     assert get_wallet(db, wallet)["balance_cents"] == -10000
 
     tab.delete()
     assert list_loans(db) == []
+
+
+def test_loan_window_holds_the_whole_history(db, errors, monkeypatch):
+    wallet = create_wallet(db, "Konto")
+    loan_id = create_loan(db, LENT, "Jan", "", "2026-11-01", "100", wallet)
+    dialog = LoanDialog(db, loan_id)
+    panel = dialog.panel
+    assert panel.items.rowCount() == 1
+    assert "Pożyczono" in dialog.summary.text() and "pozostało" in dialog.summary.text()
+
+    def exec_lending_50(item_dialog):
+        item_dialog.amount.setText("50")
+        item_dialog.accept()
+        return item_dialog.result()
+
+    monkeypatch.setattr(LoanItemDialog, "exec", exec_lending_50)
+    panel.lend_more()
+    assert panel.items.rowCount() == 2
+    assert panel.items.item(1, I_BALANCE).text() == money("150,00 PLN")
+    assert panel.items.item(1, I_WALLET).text() == "Konto"
+    assert money("150,00 PLN") in dialog.summary.text()
+
+    monkeypatch.setattr(LoanItemDialog, "exec", lambda d: d.set_share(100) or d.accept() or 1)
+    panel.repay()
+    assert panel.items.rowCount() == 3
+    assert not panel.repay_button.isEnabled()
+    assert get_loan(db, loan_id)["outstanding_cents"] == 0
 
 
 def test_link_transaction_dialog_filters_and_links(db, errors):
@@ -566,3 +599,73 @@ def test_main_window_loans_tab_and_pay_shortcut(db, errors, monkeypatch):
     assert opened == [loan_id]
     window.commands["tab_6"]()
     assert window.tabs.currentWidget() is window.loans
+
+
+def test_set_transaction_loan_creates_and_moves(db):
+    wallet = create_wallet(db, "Konto")
+    spent = add(db, wallet, "expense", "80", name="Dla Jana")
+    loan_id = set_transaction_loan(db, spent, new_person="  Jan ")
+    loan = get_loan(db, loan_id)
+    assert (loan["person"], loan["direction"], loan["currency"]) == ("Jan", LENT, "PLN")
+    assert (loan["opened_on"], loan["principal_cents"]) == ("2026-11-05", 8000)
+
+    received = add(db, wallet, "income", "300", name="Pożyczka z banku")
+    bank = set_transaction_loan(db, received, new_person="Bank")
+    assert get_loan(db, bank)["direction"] == BORROWED
+
+    set_transaction_loan(db, received, loan_id)  # przepięcie na inną pożyczkę
+    assert loan_of_transaction(db, received)["id"] == loan_id
+    assert get_loan(db, loan_id)["repaid_cents"] == 30000
+    set_transaction_loan(db, received, loan_id)  # bez zmian
+    assert len(loan_items(db, loan_id)) == 2
+
+    set_transaction_loan(db, spent)
+    assert loan_of_transaction(db, spent) is None
+
+
+def test_set_transaction_loan_validates(db):
+    wallet = create_wallet(db, "Konto")
+    euro = create_loan(db, LENT, "Jan", "", "2026-11-01", "10", None, "EUR")
+    spent = add(db, wallet)
+    with pytest.raises(ValidationError):
+        set_transaction_loan(db, spent, new_person="  ")
+    with pytest.raises(ValidationError):
+        set_transaction_loan(db, spent, euro)
+    assert loan_of_transaction(db, spent) is None
+
+
+def test_transaction_dialog_saves_as_new_or_existing_loan(db, errors):
+    wallet = create_wallet(db, "Konto")
+    create_loan(db, LENT, "Ewa", "", "2026-11-01", "10", None, "EUR")
+    existing = create_loan(db, LENT, "Jan", "", "2026-11-01", "1000", None, "PLN")
+
+    dialog = TransactionDialog(db, get_wallet(db, wallet))
+    labels = [dialog.loan.itemText(i) for i in range(dialog.loan.count())]
+    assert not any("Ewa" in label for label in labels)  # inna waluta
+    assert any("Jan" in label for label in labels)
+    dialog.table.cellWidget(0, dialog.NAME).setText("Pożyczka dla Marka")
+    dialog.table.cellWidget(0, dialog.PRICE).setText("50")
+    dialog.loan.setCurrentIndex(dialog.loan.findData(-1))
+    dialog.accept()  # brak osoby
+    assert "Podaj osobę" in errors[0]
+    assert dialog.transaction_id is None
+    dialog.loan_person.setText("Marek")
+    dialog.accept()
+    created = loan_of_transaction(db, dialog.transaction_id)
+    assert (created["person"], created["direction"]) == ("Marek", LENT)
+
+    income = TransactionDialog(db, get_wallet(db, wallet))
+    income.kind.setCurrentIndex(income.kind.findData("income"))
+    income.table.cellWidget(0, income.NAME).setText("Zwrot")
+    income.table.cellWidget(0, income.PRICE).setText("20")
+    income.loan.setCurrentIndex(income.loan.findData(existing))
+    assert "spłaca" in income.loan_hint.text()
+    income.accept()
+    assert loan_of_transaction(db, income.transaction_id)["id"] == existing
+    assert get_loan(db, existing)["repaid_cents"] == 2000
+
+    edit = TransactionDialog(db, get_wallet(db, wallet), income.transaction_id)
+    assert edit.loan.currentData() == existing
+    edit.loan.setCurrentIndex(0)
+    edit.accept()
+    assert loan_of_transaction(db, income.transaction_id) is None

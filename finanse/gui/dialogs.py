@@ -24,6 +24,14 @@ from ..budgets import budget_currencies, list_budgets
 from ..categories import MAX_NAME_LENGTH as MAX_CATEGORY_NAME_LENGTH
 from ..categories import list_categories, update_category
 from ..errors import ValidationError
+from ..loans import (
+    REPAYMENT,
+    list_loans,
+    loan_of_transaction,
+    role_of,
+    set_transaction_loan,
+    validate_person,
+)
 from ..money import (
     format_money,
     format_money_input,
@@ -515,6 +523,9 @@ def _kind_combo(selected):
 
 
 DESCRIPTION_HINT = "np. Zakupy spożywcze"
+NO_LOAN = "Nie dotyczy pożyczki"
+NEW_LOAN = "Nowa pożyczka…"
+NEW_LOAN_DATA = -1  # dane pozycji „Nowa pożyczka…”; identyfikatory pożyczek są dodatnie
 
 
 class TransactionDialog(_ProductRowsMixin, _SavingDialog):
@@ -589,6 +600,7 @@ class TransactionDialog(_ProductRowsMixin, _SavingDialog):
         top.addRow("Data", date_row)
         top.addRow("Opis", self.description)
         top.addRow("Tagi", self.tags)
+        self._add_loan_row(top, transaction_id)
 
         bottom = self._product_section(data["rows"], list_categories(db))
 
@@ -601,8 +613,79 @@ class TransactionDialog(_ProductRowsMixin, _SavingDialog):
         if self.wallet_combo is not None:
             self.wallet_combo.currentIndexChanged.connect(self._update_totals)
             self.wallet_combo.currentIndexChanged.connect(self._update_vat_columns)
+            self.wallet_combo.currentIndexChanged.connect(self._fill_loans)
             self.table.cellWidget(0, self.NAME).setFocus()
         self._update_totals()
+
+    def _add_loan_row(self, form, transaction_id):
+        """Wybór pożyczki: transakcja staje się jej pozycją i nie liczy się do raportów."""
+        current = loan_of_transaction(self.db, transaction_id) if transaction_id else None
+        self._current_loan_id = current["id"] if current else None
+        self.loan = QComboBox()
+        self.loan.setToolTip(
+            "Transakcja zostanie pozycją pożyczki: zwiększy ją albo spłaci, zależnie od rodzaju."
+            " Nie liczy się wtedy do przychodów i wydatków w raportach."
+        )
+        self.loan_person = QLineEdit()
+        self.loan_person.setMaxLength(200)
+        self.loan_person.setPlaceholderText("Osoba lub instytucja nowej pożyczki")
+        self.loan_hint = common.plain_label()
+        self._fill_loans(selected=self._current_loan_id)
+        self.loan.currentIndexChanged.connect(self._update_loan_fields)
+        self.kind.currentIndexChanged.connect(self._update_loan_fields)
+        row = QVBoxLayout()
+        row.setSpacing(2)
+        row.addWidget(self.loan)
+        row.addWidget(self.loan_person)
+        row.addWidget(self.loan_hint)
+        form.addRow("Pożyczka", row)
+        self._update_loan_fields()
+
+    def _fill_loans(self, *_, selected=None):
+        """Pożyczki w walucie portfela; wybór zostaje, jeśli nadal pasuje."""
+        if selected is None:
+            selected = self.loan.currentData()
+        currency = self._currency()
+        self.loan.blockSignals(True)
+        self.loan.clear()
+        self.loan.addItem(NO_LOAN, None)
+        for loan in list_loans(self.db):
+            if loan["currency"] == currency:
+                direction = "dla" if loan["direction"] == "lent" else "od"
+                left = format_money(loan["outstanding_cents"], currency)
+                self.loan.addItem(
+                    f"{loan['person']} ({direction}, {loan['opened_on']}) · pozostało {left}",
+                    loan["id"],
+                )
+        self.loan.addItem(NEW_LOAN, NEW_LOAN_DATA)
+        self.loan.setCurrentIndex(max(self.loan.findData(selected), 0))
+        self.loan.blockSignals(False)
+        self._update_loan_fields()
+
+    def _update_loan_fields(self, *_):
+        choice = self.loan.currentData()
+        self.loan_person.setVisible(choice == NEW_LOAN_DATA)
+        kind = self.kind.currentData()
+        if choice == NEW_LOAN_DATA:
+            text = "Pożyczka udzielona" if kind == "expense" else "Pożyczka zaciągnięta"
+            text += ": ta transakcja jest jej pierwszym pożyczeniem."
+        elif choice is not None:
+            loan = next((x for x in list_loans(self.db) if x["id"] == choice), None)
+            repayment = loan is not None and role_of(loan["direction"], kind) == REPAYMENT
+            text = "Ta transakcja " + ("spłaca" if repayment else "zwiększa") + " pożyczkę."
+        else:
+            text = ""
+        self.loan_hint.setText(text)
+        self.loan_hint.setVisible(bool(text))
+
+    def _save_loan(self):
+        """Pożyczka transakcji po zapisie; nic nie robi, gdy wybór się nie zmienił."""
+        choice = self.loan.currentData()
+        if choice == NEW_LOAN_DATA:
+            set_transaction_loan(self.db, self.transaction_id, new_person=self.loan_person.text())
+        elif choice != self._current_loan_id:
+            set_transaction_loan(self.db, self.transaction_id, choice)
+        self._current_loan_id = choice if choice != NEW_LOAN_DATA else None
 
     def set_today(self):
         self.occurred_on.setDate(QDate.currentDate())
@@ -652,6 +735,8 @@ class TransactionDialog(_ProductRowsMixin, _SavingDialog):
         )
 
     def save(self):
+        if self.loan.currentData() == NEW_LOAN_DATA:
+            validate_person(self.loan_person.text())  # przed zapisem transakcji
         if self.transaction_id is None:
             self.transaction_id = create_transaction(
                 self.db, self.selected_wallet_id(), *self.values()
@@ -659,6 +744,7 @@ class TransactionDialog(_ProductRowsMixin, _SavingDialog):
             TransactionDialog.remembered_date = common.iso_date(self.occurred_on)
         else:
             update_transaction(self.db, self.transaction_id, *self.values())
+        self._save_loan()
 
 
 class PaymentDialog(TransactionDialog):
@@ -673,6 +759,7 @@ class PaymentDialog(TransactionDialog):
 
     def save(self):
         self.transaction_id = pay_recurring(self.db, self.recurring_id, *self.values())
+        self._save_loan()
 
 
 class RecurringDialog(_ProductRowsMixin, _SavingDialog):
