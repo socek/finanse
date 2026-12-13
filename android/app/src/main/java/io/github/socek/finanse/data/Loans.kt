@@ -331,6 +331,49 @@ class Loans(private val dbProvider: () -> Db, private val repository: Repository
         db.operation { db.exec("INSERT INTO loan_items (loan_id, transaction_id) VALUES (?, ?)", loanId, transactionId) }
     }
 
+    /** Osoba nowej pożyczki bez zbędnych spacji; błąd, gdy jest pusta albo za długa. */
+    fun validatePerson(person: String): String {
+        val errors = mutableListOf<String>()
+        val (clean, _) = validateText(errors, person, "")
+        if (errors.isNotEmpty()) throw ValidationException(errors)
+        return clean
+    }
+
+    /**
+     * Ustawia pożyczkę transakcji: istniejącą (`loanId`), nową dla `newPerson` albo żadną.
+     * Nowa pożyczka ma rodzaj wynikający z transakcji (wydatek to udzielona, przychód
+     * zaciągnięta), jej walutę i datę, a transakcja jest jej pierwszą pozycją.
+     */
+    fun setTransactionLoan(transactionId: Long, loanId: Long?, newPerson: String?): Long? {
+        val summary = db.one(
+            "SELECT t.kind, w.currency, t.occurred_on FROM transactions t JOIN wallets w ON w.id = t.wallet_id WHERE t.id = ?",
+            transactionId,
+        ) { Triple(it.getText(0), it.getText(1), it.getText(2)) } ?: throw ValidationException("Transakcja nie istnieje.")
+        val (kind, currency, date) = summary
+        val person = newPerson?.let { validatePerson(it) }
+        val loan = if (person == null && loanId != null) {
+            loan(loanId) ?: throw ValidationException("Wybierz pożyczkę.")
+        } else null
+        if (loan != null && loan.currency != currency) {
+            throw ValidationException("Transakcja jest w $currency, a pożyczka w ${loan.currency}.")
+        }
+        if (loan != null && loanOfTransaction(transactionId)?.id == loan.id) return loan.id
+        return db.operation {
+            db.exec("DELETE FROM loan_items WHERE transaction_id = ?", transactionId)
+            var target = loan?.id
+            if (person != null) {
+                target = db.insert(
+                    "INSERT INTO loans (direction, person, description, currency, opened_on) VALUES (?, ?, '', ?, ?)",
+                    if (kind == EXPENSE) LENT else BORROWED, person, currency, date,
+                )
+            }
+            if (target != null) {
+                db.insert("INSERT INTO loan_items (loan_id, transaction_id) VALUES (?, ?)", target, transactionId)
+            }
+            target
+        }
+    }
+
     /** Usuwa pozycję transakcji z pożyczki; transakcja zostaje w portfelu. */
     fun unlink(transactionId: Long) {
         db.operation { db.exec("DELETE FROM loan_items WHERE transaction_id = ?", transactionId) }

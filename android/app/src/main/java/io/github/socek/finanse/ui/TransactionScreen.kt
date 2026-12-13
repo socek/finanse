@@ -54,6 +54,7 @@ import io.github.socek.finanse.data.INCOME
 import io.github.socek.finanse.data.Loan
 import io.github.socek.finanse.data.Loans
 import io.github.socek.finanse.data.Money
+import io.github.socek.finanse.data.REPAYMENT
 import io.github.socek.finanse.data.ProductRow
 import io.github.socek.finanse.data.TransactionDraft
 import io.github.socek.finanse.data.VAT_RATES
@@ -74,11 +75,27 @@ private data class TransactionForm(
     val wallets: List<Wallet>,
     val categories: List<Category>,
     val suggestions: List<ProductRow>,
-    val loan: Loan? = null,
     val loans: List<Loan> = emptyList(),
+    val loanOption: LoanOption = NO_LOAN,
+    val newLoanPerson: String = "",
+    val originalLoanId: Long? = null,
     val notification: InboxItem? = null,
     val similar: List<String> = emptyList(),
 )
+
+/** Wybór pożyczki dla transakcji: żadna, istniejąca (`loan`) albo nowa (`isNew`). */
+private data class LoanOption(val loan: Loan? = null, val isNew: Boolean = false) {
+    val label: String
+        get() = when {
+            isNew -> "Nowa pożyczka…"
+            loan == null -> "Nie dotyczy pożyczki"
+            else -> "${loan.person} (${Loans.directionName(loan.direction).lowercase()}) · zostało " +
+                Money.format(loan.outstandingCents, loan.currency)
+        }
+}
+
+private val NO_LOAN = LoanOption()
+private val NEW_LOAN = LoanOption(isNew = true)
 
 @Composable
 fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
@@ -116,10 +133,14 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 rows = listOf(ProductRow()),
                 tags = "",
             )
+            val loans = app.loans.loans()
+            val currentLoan = screen.id?.let { app.loans.loanOfTransaction(it) }
             TransactionForm(
                 draft, wallets, repo.categories(), repo.productSuggestions(),
-                loan = screen.id?.let { app.loans.loanOfTransaction(it) },
-                loans = if (screen.id != null) app.loans.loans() else emptyList(),
+                loans = loans,
+                loanOption = currentLoan?.let { current -> LoanOption(loans.firstOrNull { it.id == current.id } ?: current) }
+                    ?: NO_LOAN,
+                originalLoanId = currentLoan?.id,
                 notification = notification,
                 similar = notification?.let {
                     repo.similarTransactions(it.cents, it.currency, it.kind, notificationDate!!)
@@ -140,8 +161,12 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
         val current = form ?: return
         scope.launch {
             errors = attempt {
-                when {
-                    screen.id != null -> app.repo.updateTransaction(screen.id, current.draft)
+                if (current.loanOption.isNew) app.loans.validatePerson(current.newLoanPerson) // przed zapisem transakcji
+                val transactionId = when {
+                    screen.id != null -> {
+                        app.repo.updateTransaction(screen.id, current.draft)
+                        screen.id
+                    }
                     screen.recurringId != null -> app.repo.payRecurring(screen.recurringId, current.draft)
                     else -> {
                         val created = app.repo.createTransaction(current.draft)
@@ -149,7 +174,14 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                             inbox.markAdded(item.id, created)
                             current.draft.walletId?.let { inbox.rememberWallet(item.source, item.currency, it) }
                         }
+                        created
                     }
+                }
+                val option = current.loanOption
+                if (option.isNew) {
+                    app.loans.setTransactionLoan(transactionId, null, current.newLoanPerson)
+                } else if (option.loan?.id != current.originalLoanId) {
+                    app.loans.setTransactionLoan(transactionId, option.loan?.id, null)
                 }
             }
             if (errors.isEmpty()) {
@@ -212,7 +244,14 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 options = current.wallets,
                 selected = wallet,
                 text = { "${it.name} (${it.currency})" },
-                onSelect = { selected -> update { it.copy(walletId = selected.id) } },
+                onSelect = { selected ->
+                    // Pożyczka musi być w walucie portfela, więc inna wybrana wraca do „bez pożyczki”.
+                    val keep = current.loanOption.loan?.let { it.currency == selected.currency } ?: true
+                    form = current.copy(
+                        draft = draft.copy(walletId = selected.id),
+                        loanOption = if (keep) current.loanOption else NO_LOAN,
+                    )
+                },
                 enabled = screen.id == null && screen.recurringId == null,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -233,15 +272,16 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (screen.id != null) {
-                LoanLink(
-                    app = app,
-                    transactionId = screen.id,
-                    loan = current.loan,
-                    candidates = current.loans.filter { it.currency == wallet?.currency },
-                    onChange = { loan -> form = current.copy(loan = loan) },
-                )
-            }
+            LoanPicker(
+                app = app,
+                options = listOf(NO_LOAN) +
+                    current.loans.filter { it.currency == wallet?.currency }.map { LoanOption(it) } + NEW_LOAN,
+                selected = current.loanOption,
+                person = current.newLoanPerson,
+                kind = draft.kind,
+                onSelect = { option -> form = current.copy(loanOption = option) },
+                onPerson = { text -> form = current.copy(newLoanPerson = text) },
+            )
 
             Text("Produkty", style = MaterialTheme.typography.titleMedium)
             draft.rows.forEachIndexed { index, row ->
@@ -310,53 +350,53 @@ private fun NotificationCard(item: InboxItem, similar: List<String>) {
     }
 }
 
-/** Powiązanie transakcji z pożyczką: pokazuje je albo pozwala połączyć i odłączyć. */
+/** Pole „Pożyczka”: transakcja zostaje pozycją pożyczki albo zakłada nową; zapis z całą transakcją. */
 @Composable
-private fun LoanLink(app: AppState, transactionId: Long, loan: Loan?, candidates: List<Loan>, onChange: (Loan?) -> Unit) {
-    val scope = rememberCoroutineScope()
-    if (loan != null) {
-        Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Pożyczka: ${loan.person} (${Loans.directionName(loan.direction).lowercase()})",
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { app.open(Screen.Loan(loan.id)) }) { Text("Otwórz") }
-                TextButton(onClick = {
-                    scope.launch {
-                        val errors = attempt { app.loans.unlink(transactionId) }
-                        if (errors.isEmpty()) {
-                            app.changed()
-                            onChange(null)
-                            app.message = "Odłączono od pożyczki."
-                        } else {
-                            app.message = errors.joinToString("\n")
-                        }
-                    }
-                }) { Text("Odłącz") }
+private fun LoanPicker(
+    app: AppState,
+    options: List<LoanOption>,
+    selected: LoanOption,
+    person: String,
+    kind: String,
+    onSelect: (LoanOption) -> Unit,
+    onPerson: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SelectField(
+            label = "Pożyczka",
+            options = options,
+            selected = selected,
+            text = { it.label },
+            onSelect = onSelect,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (selected.isNew) {
+            OutlinedTextField(
+                person,
+                onPerson,
+                label = { Text("Osoba lub instytucja nowej pożyczki") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        val hint = when {
+            selected.isNew ->
+                (if (kind == EXPENSE) "Pożyczka udzielona" else "Pożyczka zaciągnięta") +
+                    ": ta transakcja jest jej pierwszym pożyczeniem."
+            selected.loan != null ->
+                if (Loans.roleOf(selected.loan.direction, kind) == REPAYMENT) "Ta transakcja spłaca pożyczkę."
+                else "Ta transakcja zwiększa pożyczkę."
+            else -> null
+        }
+        if (hint != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(hint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                if (selected.loan != null) {
+                    TextButton(onClick = { app.open(Screen.Loan(selected.loan.id)) }) { Text("Otwórz") }
+                }
             }
         }
-    } else if (candidates.isNotEmpty()) {
-        SelectField(
-            label = "Połącz z pożyczką",
-            options = candidates,
-            selected = null,
-            text = { "${it.person} (${Loans.directionName(it.direction).lowercase()})" },
-            onSelect = { chosen ->
-                scope.launch {
-                    val errors = attempt { app.loans.link(chosen.id, transactionId) }
-                    if (errors.isEmpty()) {
-                        app.changed()
-                        onChange(chosen)
-                        app.message = "Dodano do pożyczki „${chosen.person}”."
-                    } else {
-                        app.message = errors.joinToString("\n")
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            emptyText = "brak",
-        )
     }
 }
 

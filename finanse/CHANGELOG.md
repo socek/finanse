@@ -14,7 +14,7 @@
   w raportach. Dwuklik w pożyczkę (lub **Historia i edycja…**) otwiera jej okno z całą
   historią pozycji: dodawaniem, edycją i usuwaniem pożyczeń i spłat oraz łączeniem transakcji.
 - W oknie transakcji pole **Pożyczka** zapisuje transakcję jako pozycję istniejącej pożyczki
-  albo zakłada nową (wydatek to pożyczka udzielona, przychód zaciągnięta).
+  albo zakłada nową (wydatek to pożyczka udzielona, przychód zaciągnięta). To samo jest w aplikacji na Androida.
 - Suma pod listą w zakładkach Cykliczne (wydatki i przychody) oraz Kategorie (budżety),
   osobno dla każdej waluty.
 - Zawieszanie transakcji cyklicznych przyciskiem Zawieś/Wznów. Zawieszona zostaje na liście

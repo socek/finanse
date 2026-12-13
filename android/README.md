@@ -23,7 +23,8 @@ plik bazy można przenosić między telefonem a komputerem w obie strony.
   i przychodów pod listą; licznik zaległych na pasku nawigacji
 - pożyczki udzielone i zaciągnięte, złożone z pozycji: pożyczeń i spłat, z tym, ile zostało
   po każdej z nich; „Pożycz więcej” i „Spłać” (całość albo 25, 50, 75%), w portfelu albo
-  poza portfelami; łączenie istniejących transakcji z pożyczką i odłączanie
+  poza portfelami; łączenie istniejących transakcji z pożyczką i odłączanie; pole „Pożyczka”
+  w formularzu transakcji zapisuje ją jako pozycję istniejącej pożyczki albo zakłada nową
 - raport miesięczny w wybranej walucie: przychody, wydatki, bilans, podział na kategorie
   i paski budżetów, bez transakcji pożyczek; przytrzymanie kwoty kopiuje samą liczbę,
   np. `1234,56`
