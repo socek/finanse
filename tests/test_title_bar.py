@@ -47,6 +47,9 @@ def test_main_window_and_dialogs_get_a_title_bar(db, qapp, bars):
 
     create_wallet(db, "A")
     dialog = CategoryDialog(db, 1, "Jedzenie")
+    # Wysokość z zapasem ponad minimum okna, które zależy od czcionek, więc test nie zależy
+    # od środowiska (w CI Qt dobijał okno do minimum po pokazaniu).
+    dialog.resize(dialog.width(), 400)
     height = dialog.height()
     bar = shown(dialog, qapp)
     assert bar.title.text() == "Edycja kategorii"
