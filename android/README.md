@@ -48,6 +48,14 @@ Workflow uruchamia testy, buduje APK i publikuje go jako wydanie `android-latest
 w zakładce *Releases* repozytorium. Na telefonie pobierz `finanse.apk` z tego wydania
 i zainstaluj (Android zapyta o zgodę na instalację z przeglądarki).
 
+### Automatyczne aktualizacje przez Obtainium
+
+[Obtainium](https://github.com/ImranR98/Obtainium/releases) (aplikacja spoza Sklepu Play)
+sama pilnuje wydań w GitHubie i instaluje nowe wersje. Dodaj w niej adres
+`https://github.com/socek/finanse`, w opcjach dodatkowych włącz **Include prereleases**
+i zostaw puste filtry. Każdy build ma własne wydanie `android-<numer>` i rosnący
+`versionCode`, więc Obtainium rozpoznaje je jako aktualizację. Starsze wydania CI usuwa.
+
 APK jest podpisany kluczem z `app/debug.keystore`, takim samym przy każdym buildzie,
 więc nowa wersja instaluje się jako aktualizacja i dane zostają. To klucz do użytku
 prywatnego. Przed publikacją w sklepie trzeba go wymienić na własny, trzymany w sekretach.

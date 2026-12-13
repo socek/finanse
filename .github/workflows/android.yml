@@ -21,6 +21,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      APP_VERSION_CODE: ${{ github.run_number }}
     defaults:
       run:
         working-directory: android
@@ -54,15 +56,19 @@ jobs:
           name: finanse-apk
           path: android/finanse.apk
 
-      # Wydanie z najnowszym APK, do pobrania wprost na telefonie, bez logowania.
-      - name: Wydanie „android-latest”
+      # Wydanie z najnowszym APK, do pobrania wprost na telefonie, bez logowania. Każde ma
+      # własny tag z numerem uruchomienia, żeby Obtainium widziało nową wersję; starsze znikają.
+      - name: Wydanie „android-<numer>”
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete android-latest --cleanup-tag --yes || true
-          gh release create android-latest finanse.apk \
+          tag="android-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" finanse.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
-            --title "Finanse na Androida (gałąź ${GITHUB_REF_NAME})" \
+            --title "Finanse na Androida 0.2.${GITHUB_RUN_NUMBER} (gałąź ${GITHUB_REF_NAME})" \
             --notes "APK zbudowany automatycznie z commita ${GITHUB_SHA::7}. Zainstaluj plik finanse.apk na telefonie."
+          gh release list --limit 100 --json tagName --jq '.[].tagName' \
+            | grep -E '^android-' | grep -vx "$tag" \
+            | xargs -r -n1 gh release delete --cleanup-tag --yes

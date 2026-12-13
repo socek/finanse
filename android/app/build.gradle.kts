@@ -30,8 +30,11 @@ android {
         applicationId = "io.github.socek.finanse"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        // CI podaje numer uruchomienia, więc każda wersja jest nowsza od poprzedniej i
+        // telefon (także Obtainium) rozpoznaje ją jako aktualizację.
+        val buildNumber = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+        versionCode = buildNumber ?: 2
+        versionName = if (buildNumber != null) "0.2.$buildNumber" else "0.2.0"
     }
 
     signingConfigs {
