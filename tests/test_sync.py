@@ -1,5 +1,7 @@
 """Synchronizacja dwóch baz przez wspólny folder plików, tu w pamięci."""
 
+import time
+
 import pytest
 
 from finanse.budgets import set_budgets
@@ -122,6 +124,7 @@ def test_later_edit_wins_and_products_are_not_duplicated(pair, folder):
     on_phone = phone.execute("SELECT id FROM transactions").fetchone()[0]
     on_desktop = desktop.execute("SELECT id FROM transactions").fetchone()[0]
     update_transaction(desktop, on_desktop, "expense", "2026-12-01", "Komputer", [product("A", "1")])
+    time.sleep(0.01)  # wersja ma rozdzielczość milisekundy; przy remisie wygrywa urządzenie, nie czas
     update_transaction(phone, on_phone, "expense", "2026-12-01", "Telefon", [product("B", "2")])
     both(pair, folder)
     for db in pair:
