@@ -64,6 +64,7 @@ data class TransactionEntry(
     val products: List<Product>,
     val tags: List<String>,
     val loanPerson: String? = null,
+    val toComplete: Boolean = false,
 ) : Entry
 
 data class TransferEntry(
@@ -114,6 +115,8 @@ data class TransactionDraft(
     val description: String,
     val rows: List<ProductRow>,
     val tags: String,
+    /** Transakcja „do wypełnienia”: do uzupełnienia później na komputerze. */
+    val toComplete: Boolean = false,
 )
 
 data class ParsedProduct(

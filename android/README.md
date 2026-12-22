@@ -70,6 +70,11 @@ i nazwa produktu pochodzą z reguł importu z komputera albo z ostatniej transak
 Przy tej samej kwocie zapisanej dzień wcześniej, tego samego dnia lub dzień później formularz
 ostrzega o możliwym duplikacie.
 
+W formularzu można **połączyć płatność z transakcją cykliczną**: zapis opłaca ją tak jak
+„Zapłać” (portfel i opis z szablonu, kwota z powiadomienia, termin przesuwa się o okres),
+więc nie trzeba jej potem płacić osobno. Przełącznik **Do wypełnienia** oznacza transakcję
+do uzupełnienia później; na komputerze jest podświetlona w liście i traci znacznik po zapisie.
+
 Pierwsze uruchomienie: w skrzynce wybierz **Włącz dostęp do powiadomień** i włącz „Finanse”.
 Na Androidzie 13 i nowszym aplikacja spoza Sklepu Play musi najpierw dostać zgodę na
 „ustawienia z ograniczeniami”: *Informacje o aplikacji* → ⋮ → *Zezwól na ustawienia

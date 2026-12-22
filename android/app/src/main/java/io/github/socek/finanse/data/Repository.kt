@@ -281,7 +281,8 @@ class Repository(private val dbProvider: () -> Db) {
         val transactions = db.query(
             """
             SELECT t.id, t.wallet_id, w.name, w.currency, t.kind, t.occurred_on, t.description,
-                   t.created_at, COALESCE((SELECT SUM(total_cents) FROM products WHERE transaction_id = t.id), 0)
+                   t.created_at, COALESCE((SELECT SUM(total_cents) FROM products WHERE transaction_id = t.id), 0),
+                   t.to_complete
             FROM transactions t
             JOIN wallets w ON w.id = t.wallet_id
             WHERE t.wallet_id IN ($marks) AND t.occurred_on >= ? AND t.occurred_on <= ?
@@ -293,7 +294,7 @@ class Repository(private val dbProvider: () -> Db) {
                 id, it.getLong(1), it.getText(2), it.getText(3), it.getText(4), it.getText(5),
                 it.getText(6), it.getText(7), it.getLong(8), products[id].orEmpty(),
                 tags[id].orEmpty().sortedBy { name -> polishSortKey(name) },
-                loanPeople[id],
+                loanPeople[id], it.getLong(9) != 0L,
             )
         }
 
@@ -592,10 +593,10 @@ class Repository(private val dbProvider: () -> Db) {
         }
     }
 
-    private fun insertTransaction(walletId: Long, kind: String, valid: ValidTransaction): Long {
+    private fun insertTransaction(walletId: Long, kind: String, valid: ValidTransaction, toComplete: Boolean = false): Long {
         val id = db.insert(
-            "INSERT INTO transactions (wallet_id, kind, occurred_on, description) VALUES (?, ?, ?, ?)",
-            walletId, kind, valid.date, valid.description,
+            "INSERT INTO transactions (wallet_id, kind, occurred_on, description, to_complete) VALUES (?, ?, ?, ?, ?)",
+            walletId, kind, valid.date, valid.description, toComplete,
         )
         insertProducts(id, valid.products)
         if (valid.tags.isNotEmpty()) setTransactionTags(id, valid.tags)
@@ -610,7 +611,7 @@ class Repository(private val dbProvider: () -> Db) {
 
     fun createTransaction(draft: TransactionDraft): Long {
         val valid = validateTransaction(draft.walletId, draft)
-        return db.operation { insertTransaction(draft.walletId!!, draft.kind, valid) }
+        return db.operation { insertTransaction(draft.walletId!!, draft.kind, valid, draft.toComplete) }
     }
 
     /** Portfel transakcji się nie zmienia, tak jak w aplikacji na komputer. */
@@ -620,8 +621,8 @@ class Repository(private val dbProvider: () -> Db) {
         val valid = validateTransaction(walletId, draft)
         db.operation {
             db.exec(
-                "UPDATE transactions SET kind = ?, occurred_on = ?, description = ? WHERE id = ?",
-                draft.kind, valid.date, valid.description, id,
+                "UPDATE transactions SET kind = ?, occurred_on = ?, description = ?, to_complete = ? WHERE id = ?",
+                draft.kind, valid.date, valid.description, draft.toComplete, id,
             )
             db.exec("DELETE FROM products WHERE transaction_id = ?", id)
             insertProducts(id, valid.products)
@@ -659,8 +660,8 @@ class Repository(private val dbProvider: () -> Db) {
     }
 
     fun transactionDraft(id: Long): TransactionDraft? {
-        val base = db.one("SELECT wallet_id, kind, occurred_on, description FROM transactions WHERE id = ?", id) {
-            TransactionDraft(it.getLong(0), it.getText(1), it.getText(2), it.getText(3), emptyList(), "")
+        val base = db.one("SELECT wallet_id, kind, occurred_on, description, to_complete FROM transactions WHERE id = ?", id) {
+            TransactionDraft(it.getLong(0), it.getText(1), it.getText(2), it.getText(3), emptyList(), "", it.getLong(4) != 0L)
         } ?: return null
         return base.copy(rows = productRows("products", "transaction_id", id), tags = tagsOf(id).joinToString(", "))
     }
@@ -824,7 +825,7 @@ class Repository(private val dbProvider: () -> Db) {
         val valid = validateTransaction(walletId, draft)
         val nextDue = advancedDue(schedule(id)!!)
         return db.operation {
-            val transactionId = insertTransaction(walletId, draft.kind, valid)
+            val transactionId = insertTransaction(walletId, draft.kind, valid, draft.toComplete)
             db.exec(
                 """
                 UPDATE recurring_transactions

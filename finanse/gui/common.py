@@ -208,6 +208,16 @@ def mark_no_category(item, column):
         item.setToolTip(column, NO_CATEGORY_HINT)
 
 
+TO_COMPLETE_HINT = "Dodana z telefonu; otwórz i uzupełnij, a znacznik zniknie po zapisie."
+
+
+def mark_to_complete(item, column):
+    """Wyróżnia transakcję „do wypełnienia”, dodaną z telefonu."""
+    item.setBackground(column, warning_background())
+    item.setForeground(column, warning_text())
+    item.setToolTip(column, TO_COMPLETE_HINT)
+
+
 def mark_no_category_cell(item):
     """Wyróżnia brak kategorii w komórce tabeli."""
     item.setBackground(warning_background())

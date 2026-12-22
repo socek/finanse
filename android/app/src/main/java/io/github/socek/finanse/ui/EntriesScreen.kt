@@ -292,6 +292,7 @@ private fun TransactionItem(entry: TransactionEntry, showWallet: Boolean, modifi
         val categories = entry.products.mapNotNull { it.categoryName }.distinct()
         if (categories.isNotEmpty()) add(categories.joinToString(", "))
         entry.loanPerson?.let { add("pożyczka: $it") }
+        if (entry.toComplete) add("do wypełnienia")
     }
     ListItem(
         headlineContent = { Text(entry.description, maxLines = 1, overflow = TextOverflow.Ellipsis) },

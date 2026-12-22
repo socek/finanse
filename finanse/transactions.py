@@ -172,14 +172,21 @@ def update_transaction(db, transaction_id, kind, occurred_on, description, rows,
     tags = validate_tags(tags)
     with db:
         db.execute(
-            "UPDATE transactions SET kind = ?, occurred_on = ?, description = ?"
-            " WHERE id = ?",
+            "UPDATE transactions SET kind = ?, occurred_on = ?, description = ?,"
+            " to_complete = 0 WHERE id = ?",
             (kind, occurred_on, description, transaction_id),
         )
         db.execute("DELETE FROM products WHERE transaction_id = ?", (transaction_id,))
         insert_products(db, transaction_id, products)
         if tags is not None:
             set_transaction_tags(db, transaction_id, tags)
+
+
+def count_to_complete(db):
+    """Liczba transakcji dodanych z telefonu, które czekają na uzupełnienie."""
+    return db.execute(
+        "SELECT COUNT(*) FROM transactions WHERE to_complete = 1"
+    ).fetchone()[0]
 
 
 def delete_transaction(db, transaction_id):

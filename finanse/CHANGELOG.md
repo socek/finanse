@@ -15,6 +15,9 @@
   historią pozycji: dodawaniem, edycją i usuwaniem pożyczeń i spłat oraz łączeniem transakcji.
 - W oknie transakcji pole **Pożyczka** zapisuje transakcję jako pozycję istniejącej pożyczki
   albo zakłada nową (wydatek to pożyczka udzielona, przychód zaciągnięta). To samo jest w aplikacji na Androida.
+- W aplikacji na Androida płatność z powiadomienia można połączyć z transakcją cykliczną
+  (zapis opłaca ją bez przycisku „Zapłać”) albo oznaczyć jako „do wypełnienia”. Taka transakcja
+  jest podświetlona na liście na komputerze, a zapis w jej oknie zdejmuje znacznik.
 - Suma pod listą w zakładkach Cykliczne (wydatki i przychody) oraz Kategorie (budżety),
   osobno dla każdej waluty.
 - Zawieszanie transakcji cyklicznych przyciskiem Zawieś/Wznów. Zawieszona zostaje na liście

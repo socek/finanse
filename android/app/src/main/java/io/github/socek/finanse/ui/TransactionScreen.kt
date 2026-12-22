@@ -34,6 +34,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ import io.github.socek.finanse.data.Loan
 import io.github.socek.finanse.data.Loans
 import io.github.socek.finanse.data.Money
 import io.github.socek.finanse.data.REPAYMENT
+import io.github.socek.finanse.data.Recurring
 import io.github.socek.finanse.data.ProductRow
 import io.github.socek.finanse.data.TransactionDraft
 import io.github.socek.finanse.data.VAT_RATES
@@ -80,6 +82,10 @@ private data class TransactionForm(
     val newLoanPerson: String = "",
     val originalLoanId: Long? = null,
     val notification: InboxItem? = null,
+    /** Wersja formularza przed wyborem transakcji cyklicznej, do której wraca „Bez połączenia”. */
+    val notificationDraft: TransactionDraft? = null,
+    val recurring: List<Recurring> = emptyList(),
+    val linked: Recurring? = null,
     val similar: List<String> = emptyList(),
 )
 
@@ -142,6 +148,10 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                     ?: NO_LOAN,
                 originalLoanId = currentLoan?.id,
                 notification = notification,
+                notificationDraft = draft.takeIf { notification != null },
+                recurring = if (notification != null) {
+                    repo.recurring().filter { !it.suspended && !it.finished && it.nextDueOn != null }
+                } else emptyList(),
                 similar = notification?.let {
                     repo.similarTransactions(it.cents, it.currency, it.kind, notificationDate!!)
                 }.orEmpty(),
@@ -169,7 +179,8 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                     }
                     screen.recurringId != null -> app.repo.payRecurring(screen.recurringId, current.draft)
                     else -> {
-                        val created = app.repo.createTransaction(current.draft)
+                        val created = current.linked?.let { app.repo.payRecurring(it.id, current.draft) }
+                            ?: app.repo.createTransaction(current.draft)
                         current.notification?.let { item ->
                             inbox.markAdded(item.id, created)
                             current.draft.walletId?.let { inbox.rememberWallet(item.source, item.currency, it) }
@@ -252,9 +263,23 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                         loanOption = if (keep) current.loanOption else NO_LOAN,
                     )
                 },
-                enabled = screen.id == null && screen.recurringId == null,
+                enabled = screen.id == null && screen.recurringId == null && current.linked == null,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (current.notification != null) {
+                RecurringPicker(
+                    options = current.recurring.filter { it.kind == draft.kind && it.currency == current.notification.currency },
+                    selected = current.linked,
+                    onSelect = { item ->
+                        val base = current.notificationDraft ?: draft
+                        form = if (item == null) {
+                            current.copy(linked = null, draft = base.copy(toComplete = draft.toComplete))
+                        } else {
+                            current.copy(linked = item, loanOption = NO_LOAN, draft = linkedDraft(base, item, app.repo.paymentDraft(item.id), draft.toComplete))
+                        }
+                    },
+                )
+            }
             DateField("Data", draft.date, { date -> update { it.copy(date = date) } }, Modifier.fillMaxWidth())
             OutlinedTextField(
                 draft.description,
@@ -271,6 +296,20 @@ fun TransactionScreen(app: AppState, screen: Screen.Transaction) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (screen.recurringId == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Do wypełnienia", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Oznacz, żeby uzupełnić szczegóły później na komputerze.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(draft.toComplete, { checked -> update { it.copy(toComplete = checked) } })
+                }
+            }
 
             LoanPicker(
                 app = app,
@@ -508,5 +547,50 @@ private fun ProductEditor(
                 )
             }
         }
+    }
+}
+
+/**
+ * Formularz po wyborze transakcji cyklicznej: portfel i opis z szablonu. Kwotę podaje
+ * powiadomienie; kategorię i nazwę produktu bierze się z szablonu, jeśli ma jeden produkt.
+ * Szablon z kilkoma produktami wchodzi w całości, a użytkownik poprawia kwoty.
+ */
+private fun linkedDraft(base: TransactionDraft, item: Recurring, template: TransactionDraft?, toComplete: Boolean): TransactionDraft {
+    template ?: return base.copy(walletId = item.walletId, description = item.description, toComplete = toComplete)
+    val rows = if (template.rows.size == 1) {
+        val row = template.rows.first()
+        listOf(base.rows.first().copy(name = row.name.ifBlank { base.rows.first().name }, categoryId = row.categoryId ?: base.rows.first().categoryId, vatRate = row.vatRate))
+    } else template.rows
+    return base.copy(
+        walletId = item.walletId,
+        description = template.description,
+        rows = rows,
+        toComplete = toComplete,
+    )
+}
+
+/** Wybór transakcji cyklicznej, którą ta płatność ma opłacić, żeby nie naciskać „Zapłać”. */
+@Composable
+private fun RecurringPicker(options: List<Recurring>, selected: Recurring?, onSelect: (Recurring?) -> Unit) {
+    if (options.isEmpty() && selected == null) return
+    val none = null as Recurring?
+    SelectField(
+        label = "Połącz z transakcją cykliczną",
+        options = listOf(none) + options,
+        selected = selected,
+        text = { item ->
+            if (item == null) "Bez połączenia"
+            else "${item.description} · ${item.walletName}" + (item.nextDueOn?.let { " · termin $it" } ?: "")
+        },
+        onSelect = onSelect,
+        modifier = Modifier.fillMaxWidth(),
+        emptyText = "Bez połączenia",
+    )
+    if (selected != null) {
+        Text(
+            "Zapis opłaci tę transakcję cykliczną i przesunie jej termin.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

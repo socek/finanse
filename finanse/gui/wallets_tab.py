@@ -337,6 +337,8 @@ class WalletsTab(QWidget):
         person = self.loan_people.get(transaction["id"])
         if person is not None:
             description += f"  · pożyczka: {person}"
+        if transaction["to_complete"]:
+            description += "  · do wypełnienia"
         item = QTreeWidgetItem(
             [
                 "",
@@ -357,6 +359,8 @@ class WalletsTab(QWidget):
             item.setTextAlignment(VAT_AMOUNT, RIGHT)
         common.mark_row_kind(item, income, self.tree.columnCount())
         common.mark_no_category(item, CATEGORY)
+        if transaction["to_complete"]:
+            common.mark_to_complete(item, DESCRIPTION)
         item.setTextAlignment(AMOUNT, RIGHT)
         item.setForeground(
             AMOUNT, common.positive_color() if income else common.negative_color()
